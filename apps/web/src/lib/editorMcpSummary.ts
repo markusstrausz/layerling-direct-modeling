@@ -1,0 +1,445 @@
+
+import { shapeFinish } from "@/lib/shapeFinish";
+import { paintColors } from "@/lib/paint";
+import { loftEffectiveLips, loftMeasures } from "@/lib/loftGeometry";
+import { normalizeShapedFullness, normalizeShapedRim, normalizeShapedSide, normalizeShapedWall, normalizeShapedWidest, shapedBulges, shapedCylinderPlan } from "@/lib/shapedCylinder";
+import { corrugatedLayout } from "@/lib/corrugatedSheet";
+import { normalizeProfileBarClearance, normalizeProfileBarType, PROFILE_BAR_SLOT_TYPES, profileBarLayout } from "@/lib/profileBar";
+import { roundSideCount } from "@/lib/roundSideCount";
+import { tubeProfileHasRoundCurve, tubeProfilesOf } from "@/lib/tubeProfile";
+import { tubeInnerDiameter } from "@/lib/tubeDiameters";
+import { washerSizeFor } from "@/lib/washerSizes";
+import { customFontList } from "@/lib/textFonts";
+import { isCustomFontId } from "@/lib/customFonts";
+import { shapeDepth, shapeWidth } from "@/lib/workplaneShapes";
+import { offersGroupResize } from "@/lib/groupScale";
+import { drawnBlendRadius } from "@/lib/blendLimits";
+import { shapePivotWorld, type PivotPoint } from "@/lib/rotationPivot";
+import { MCP_SHAPE_SETTING_KEYS, mcpThreadSizeName } from "@/lib/mcpShapeSettings";
+import { DEFAULT_SKETCH_STROKE, normalizeSketchStroke } from "@/lib/sketchStroke";
+import { surfaceTextureEntry } from "@/lib/surfaceTextureShape";
+import { type LayerlingMcpShapeSummary } from "@/lib/layerlingMcpProtocol";
+import { vaseSettingsWithoutPictureData } from "@/lib/vaseRelief";
+import { vaseSettingsChanges } from "@/lib/vaseSettings";
+import { normalizePatties } from "@/lib/pattiesPattern";
+import { pictureFrameHangerLayout } from "@/lib/pictureFrame/frameHangers";
+import { pictureFrameTurnLayout } from "@/lib/pictureFrame/frameHolders";
+import { pictureFramePair } from "@/lib/pictureFrame/framePair";
+import { normalizePictureFrameSettings } from "@/lib/pictureFrame/frameSettings";
+import { GRIDFINITY_LABEL_FONTS, gridfinityOutlinePoints } from "@/lib/gridfinityGeometry";
+import type { ShapeKind, SketchProfile, WorkplaneShape } from "@/types/layerling";
+
+export function debugShapeSummary(shape: WorkplaneShape): Record<string, unknown> {
+  return {
+    id: shape.id,
+    name: shape.name,
+    kind: shape.kind,
+    hole: Boolean(shape.hole),
+    x: Number(shape.x.toFixed(3)),
+    z: Number(shape.z.toFixed(3)),
+    elevation: Number((shape.elevation ?? 0).toFixed(3)),
+    width: Number(shapeWidth(shape).toFixed(3)),
+    depth: Number(shapeDepth(shape).toFixed(3)),
+    height: Number(shape.height.toFixed(3)),
+    rotation: Number(shape.rotation.toFixed(3)),
+    rotationX: Number((shape.rotationX ?? 0).toFixed(3)),
+    rotationZ: Number((shape.rotationZ ?? 0).toFixed(3)),
+    mirrorX: Boolean(shape.mirrorX),
+    mirrorY: Boolean(shape.mirrorY),
+    mirrorZ: Boolean(shape.mirrorZ),
+    importedTriangles: shape.importedMesh?.triangleCount ?? 0,
+    imagePlate: shape.imagePlate ? `${shape.imagePlate.pixelWidth}x${shape.imagePlate.pixelHeight}` : null,
+    // A reference image (#680): how opaque it is drawn; never exported.
+    ...(shape.imagePlate ? { referenceImage: { opacity: shape.imagePlate.opacity ?? 1, pixels: { width: shape.imagePlate.pixelWidth, height: shape.imagePlate.pixelHeight } } } : {}),
+    edgeTreatments: shape.edgeTreatments ?? [],
+    cadDisplayEdgeCount: shape.cadDisplayEdges?.length ?? null,
+    cadDisplayEdgesVersion: shape.cadDisplayEdgesVersion ?? null,
+    edgeResizeMode: shape.edgeResizeMode ?? "scale",
+    cadBrepLength: shape.cadBrep?.length ?? 0,
+    cadPrimitiveKind: shape.cadPrimitiveFrame?.kind ?? null,
+    groupedCount: shape.groupedShapes?.length ?? 0,
+    children: shape.groupedShapes?.map(debugShapeSummary) ?? [],
+  };
+}
+
+/** A body's own pivot in the coordinates the MCP tools use for positions. */
+function mcpPivotSummary(shape: WorkplaneShape) {
+  const pivot = shapePivotWorld(shape);
+  return pivot ? { x: Number(pivot.x.toFixed(3)), z: Number(pivot.z.toFixed(3)), elevation: Number(pivot.y.toFixed(3)) } : null;
+}
+
+/** The pivot an MCP update asks for: a point, null to clear it, undefined to leave it; malformed values throw. */
+export function mcpPivotRequest(value: unknown): PivotPoint | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("rotationPivot must be { x, z, elevation } in mm, or null to clear it");
+  }
+  const { x, z, elevation } = value as Record<string, unknown>;
+  if (![x, z, elevation].every((part) => typeof part === "number" && Number.isFinite(part))) {
+    throw new Error("rotationPivot must be { x, z, elevation } in mm, or null to clear it");
+  }
+  return { x: x as number, y: elevation as number, z: z as number };
+}
+
+export function compactShapeSummary(shape: WorkplaneShape, index: number) {
+  const childSummary = shape.groupedShapes
+    ?.map((child) => `${child.kind}${child.hole ? "H" : "S"}${child.importedMesh ? "I" : ""}`)
+    .join("+");
+  return [
+    `${index}:${shape.kind}${shape.hole ? "H" : "S"}${shape.importedMesh ? "I" : ""}${shape.imagePlate ? "P" : ""}`,
+    `g${shape.groupedShapes?.length ?? 0}`,
+    `tri${shape.importedMesh?.triangleCount ?? 0}`,
+    `edge${shape.edgeTreatments?.map((feature) => `${feature.kind}:${feature.amount}:${feature.edgeCount}:${feature.chamferAngle ?? ""}${feature.endAmount !== undefined ? `>${feature.endAmount}` : ""}${feature.concave ? "~" : ""}`).join("|") ?? ""}`,
+    `viewEdges${shape.cadDisplayEdges?.length ?? "auto"}v${shape.cadDisplayEdgesVersion ?? 0}`,
+    `edgeResize${shape.edgeResizeMode ?? "scale"}`,
+    `brep${shape.cadBrep?.length ?? 0}`,
+    `prim${shape.cadPrimitiveFrame ? `${shape.cadPrimitiveFrame.kind}:${shape.cadPrimitiveFrame.width}:${shape.cadPrimitiveFrame.depth}:${shape.cadPrimitiveFrame.height}` : ""}`,
+    `p${Number(shape.x.toFixed(2))},${Number(shape.z.toFixed(2))},${Number((shape.elevation ?? 0).toFixed(2))}`,
+    `d${Number(shapeWidth(shape).toFixed(2))}x${Number(shapeDepth(shape).toFixed(2))}x${Number(shape.height.toFixed(2))}`,
+    `r${Number((shape.rotationX ?? 0).toFixed(1))},${Number(shape.rotation.toFixed(1))},${Number((shape.rotationZ ?? 0).toFixed(1))}`,
+    `m${shape.mirrorX ? "x" : ""}${shape.mirrorY ? "y" : ""}${shape.mirrorZ ? "z" : ""}`,
+    childSummary ? `c[${childSummary}]` : "c[]",
+  ].join(",");
+}
+
+/** Runde Koerper, deren Seitenzahl ohne eigene Angabe der Groesse folgt. */
+const MCP_FOLLOWING_SIDE_KINDS = new Set<ShapeKind>(["cylinder", "ellipse", "cone", "head", "tube", "ring"]);
+
+function mcpShapeSettings(shape: WorkplaneShape): Record<string, string | number | boolean> | undefined {
+  const settings: Record<string, string | number | boolean> = {};
+  MCP_SHAPE_SETTING_KEYS.forEach((key) => {
+    const value = shape[key];
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      settings[key] = value;
+    } else if (key === "gridfinityOutline" && Array.isArray(value)) {
+      // As the plate's box stretches it (#1061), so that given back it keeps the box.
+      settings[key] = JSON.stringify(gridfinityOutlinePoints(shape)?.map((p) => ({ x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 })));
+    } else if ((key === "bentTubeSegments" || key === "gridfinityDividerPositionsX" || key === "gridfinityDividerPositionsZ" || key === "gridfinityCompartmentLabels" || key === "gridfinityCompartmentSplits" || key === "gridfinityOpenings" || key === "gridfinityPuzzleSides") && Array.isArray(value)) {
+      // Eine Liste passt nicht in die flache Auskunft; als Text geht sie
+      // hinaus und wird so auch wieder angenommen.
+      settings[key] = JSON.stringify(value);
+    } else if (key === "gridfinityStrip" && value && typeof value === "object") {
+      // A padding strip's joins (Discussion #2236) as text, taken back so too.
+      settings[key] = JSON.stringify(value);
+    } else if (key === "vase" && value && typeof value === "object") {
+      // The vase's many settings go out as text too, only those that differ from the defaults; one's own picture for a
+      // relief by its size alone (given back so, the vase keeps the picture it has).
+      settings[key] = JSON.stringify(vaseSettingsWithoutPictureData(vaseSettingsChanges(value)));
+    } else if (key === "pictureFrame" && value && typeof value === "object") {
+      // A picture frame's settings go out whole, as text: sent back as they are, they give the same frame.
+      settings[key] = JSON.stringify(normalizePictureFrameSettings(shape.pictureFrame));
+      // Hangers asked for where the moulding has no room for them are left out; the AI hears it, as the panel says it.
+      if (pictureFrameHangerLayout(shape.pictureFrame).noRoom) settings.pictureFrameHangersNoRoom = true;
+      // A hinge between two pictures gives way to a shared bar where the outline has no straight side for it.
+      if (pictureFramePair(shape.pictureFrame).noRoom) settings.pictureFrameHingeNoRoom = true;
+      // So are turn buttons; a frame that has room for some of them says how many it got.
+      const turn = pictureFrameTurnLayout(shape.pictureFrame);
+      if (turn.noRoom) settings.pictureFrameTurnButtonsNoRoom = true;
+      else if (turn.buttons.length) settings.pictureFrameTurnButtons = turn.buttons.length;
+    } else if (key === "patties" && shape.patties) {
+      // A pattern plate's settings go out whole, as text: sent back as they are, they give the same plate.
+      settings[key] = JSON.stringify(normalizePatties(shape.patties));
+    }
+  });
+  // Steht keine Seitenzahl im Objekt, folgt sie der Groesse. Dann gehoert hier
+  // hin, wie viele Seiten gerade wirklich gezeichnet werden - und der Hinweis,
+  // dass die Zahl mitwandert, sobald das Objekt waechst.
+  // A straight tube or ring all of square, hexagonal or octagonal faces (#2556) has no round side to count (Antigravity, round 34).
+  const tubeProfiles = shape.kind === "tube" || shape.kind === "ring" ? tubeProfilesOf(shape) : null;
+  const roundSides = !tubeProfiles || tubeProfileHasRoundCurve(tubeProfiles.profile, tubeProfiles.innerProfile);
+  if (MCP_FOLLOWING_SIDE_KINDS.has(shape.kind) && shape.sides === undefined && roundSides) {
+    settings.sides = roundSideCount(undefined, shapeWidth(shape), shapeDepth(shape));
+    settings.sidesFollowSize = true;
+  }
+  // Ein Uebergang meldet seine Enden so, wie der Koerper sie zeigt, nicht wie sie gespeichert sind (#188).
+  if (shape.kind === "loft") Object.assign(settings, mcpLoftSettings(shape));
+  // A shaped cylinder reports its bulges, rims and wall as built (shapedCylinderPlan), matching ShapeInspector.
+  if (shape.kind === "shapedCylinder" && !shape.importedMesh && !shape.groupedShapes?.length) Object.assign(settings, mcpShapedCylinderSettings(shape));
+  // So do a corrugated sheet and a profile bar: the stored measures may be more than the section takes.
+  if ((shape.kind === "corrugatedSheet" || shape.kind === "profileBar") && !shape.importedMesh && !shape.groupedShapes?.length) {
+    Object.assign(settings, shape.kind === "profileBar" ? mcpProfileBarSettings(shape) : mcpCorrugatedSettings(shape));
+    // A slot, bore or second cell the bar's type does not have is not there.
+    const type = shape.kind === "profileBar" ? normalizeProfileBarType(shape.profileBarType) : null;
+    if (type && type !== "slotted") {
+      delete settings.profileBarBore;
+      delete settings.profileBarDouble;
+    } else if (type === "slotted" && !settings.profileBarDouble) {
+      delete settings.profileBarDouble;
+    }
+    if (type && !PROFILE_BAR_SLOT_TYPES.has(type)) delete settings.profileBarSlot;
+  }
+  // Durchmesser und Steigung sagen einer KI nicht, dass hier ein G1/2 steht;
+  // der Name aus dem Groessenmenue sagt es, und er laesst sich zuruecksenden.
+  const threadSize = mcpThreadSizeName(shape);
+  if (threadSize) settings.threadSize = threadSize;
+  // A washer by its screw size, as create_shape takes it (`washer`, #2556), when its measures are still the standard's.
+  if (shape.kind === "tube" && shape.washer && tubeProfiles?.profile === "round" && tubeProfiles.innerProfile === "round") {
+    const width = shapeWidth(shape);
+    const washer = Math.abs(width - shapeDepth(shape)) < 0.01 ? washerSizeFor(width, tubeInnerDiameter(width, shape.bevel ?? 4), shape.height) : null;
+    if (washer) settings.washer = washer;
+  }
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+export type McpFacePoint = { point: PivotPoint; normal: PivotPoint };
+
+/** The point on a face and its normal in an MCP call, or null unless both are there and the normal has a direction. */
+export function mcpFacePoint(value: unknown): McpFacePoint | null {
+  const { point, normal } = (value ?? {}) as Record<string, unknown>;
+  const vec3 = (entry: unknown) => (Array.isArray(entry) && entry.length === 3 && entry.every((part) => typeof part === "number" && Number.isFinite(part))
+    ? { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number }
+    : null);
+  const [at, out] = [vec3(point), vec3(normal)];
+  return at && out && out.x ** 2 + out.y ** 2 + out.z ** 2 >= 1e-12 ? { point: at, normal: out } : null;
+}
+
+/** The faces push_face takes as a list: a side's name or a point and normal each; null when it takes just the one face. */
+export function mcpPushFaceTargets(params: Record<string, unknown>): Array<string | McpFacePoint> | null {
+  const { targetFaces } = params;
+  if (targetFaces === undefined || targetFaces === null) return null;
+  if (!Array.isArray(targetFaces) || targetFaces.length === 0) throw new Error("targetFaces must list at least one face");
+  if ([params.targetFace, params.point, params.normal].some((value) => value !== undefined && value !== null)) {
+    throw new Error("Give targetFaces, or targetFace or point and normal for one face, not both");
+  }
+  return targetFaces.map((entry: unknown, index) => {
+    const face = typeof entry === "string" ? entry : mcpFacePoint(entry);
+    if (!face) throw new Error(`targetFaces[${index}] must be a side (top, bottom, left, right, front or back), or { point: [x, y, z], normal: [x, y, z] }`);
+    return face;
+  });
+}
+
+/** How many parts of one object an answer describes in full, over all its levels; a perforated plate has hundreds. */
+const MCP_PARTS_IN_FULL = 30;
+
+/** The parts of a group: the first ones in full, each further one with what names it (audit gp34-77). */
+function mcpGroupParts(parts: WorkplaneShape[], left: { parts: number }): Pick<LayerlingMcpShapeSummary, "children" | "childrenInBrief"> {
+  const inFull = Math.min(left.parts, parts.length);
+  left.parts -= inFull;
+  const children = parts.map((part, index) => (index < inFull ? shapeSummary(part, left) : {
+    id: part.id,
+    name: part.name,
+    kind: part.kind,
+    hole: Boolean(part.hole),
+    ...(part.groupedShapes?.length ? { groupedCount: part.groupedShapes.length } : {}),
+  }));
+  return { ...(inFull < parts.length ? { childrenInBrief: parts.length - inFull } : {}), children };
+}
+
+/** A surface texture as the AI reads it: settings without raw pixel data or letter outlines, matching texture_surface. */
+function mcpSurfaceTextureSummary(shape: WorkplaneShape) {
+  const texture = shape.surfaceTexture;
+  if (!texture) return undefined;
+  const { masks, textOutline: _outline, imageOwn, ...rest } = texture;
+  return {
+    ...rest,
+    imageOwn: imageOwn ? { width: imageOwn.width, height: imageOwn.height } : null,
+    masks: masks.length,
+    changeable: Boolean(surfaceTextureEntry(shape)),
+  };
+}
+
+export function mcpShapeSummary(shape: WorkplaneShape): LayerlingMcpShapeSummary {
+  return shapeSummary(shape, { parts: MCP_PARTS_IN_FULL });
+}
+
+function shapeSummary(shape: WorkplaneShape, left: { parts: number }): LayerlingMcpShapeSummary {
+  return {
+    id: shape.id,
+    name: shape.name,
+    kind: shape.kind,
+    color: shape.color,
+    hole: Boolean(shape.hole),
+    locked: Boolean(shape.locked),
+    ...(shape.shapeLocked ? { shapeLocked: true } : {}),
+    hidden: Boolean(shape.hidden),
+    ...(shape.listFolder ? { folder: shape.listFolder } : {}),
+    position: {
+      x: shape.x,
+      z: shape.z,
+      elevation: shape.elevation ?? 0,
+    },
+    dimensions: {
+      width: shapeWidth(shape),
+      depth: shapeDepth(shape),
+      height: shape.height,
+      size: shape.size,
+    },
+    rotation: {
+      x: shape.rotationX ?? 0,
+      y: shape.rotation,
+      z: shape.rotationZ ?? 0,
+    },
+    mirror: {
+      x: Boolean(shape.mirrorX),
+      y: Boolean(shape.mirrorY),
+      z: Boolean(shape.mirrorZ),
+    },
+    rotationPivot: mcpPivotSummary(shape),
+    edgeTreatments: shape.edgeTreatments ?? [],
+    settings: mcpShapeSettings(shape),
+    groupedCount: shape.groupedShapes?.length ?? 0,
+    // What a group does with its parts when it is resized (Discussion #526).
+    ...(offersGroupResize(shape) ? { groupResize: shape.groupResize ?? "stretch" } : {}),
+    // A hull: whether its parts' own holes stay open (Discussion #1440).
+    ...(shape.groupOperation === "hull" && shape.groupedShapes?.length ? { keepHoles: Boolean(shape.hullKeepHoles) } : {}),
+    // A blend: how its parts flow into each other (Discussion #2166).
+    ...(shape.groupOperation === "blend" && shape.groupedShapes?.length ? { blendRadius: drawnBlendRadius(shape), blendDetail: shape.blendDetail ?? "medium" } : {}),
+    importedTriangles: shape.importedMesh?.triangleCount ?? 0,
+    cadDisplayEdgeCount: shape.cadDisplayEdges?.length ?? null,
+    sketchPointCount: shape.sketchProfile?.points.length ?? 0,
+    sketchSegmentCount: shape.sketchProfile?.segments.length ?? 0,
+    ...(shape.sketchOperation ? { sketchOperation: shape.sketchOperation } : {}),
+    ...(shape.sketchRevolve?.smoothness ? { revolveSmoothness: shape.sketchRevolve.smoothness } : {}),
+    ...(shape.sketchProfile && shape.sketchOperation !== "revolve" && shape.sketchOperation !== "sweep"
+      ? { sketchStroke: shape.sketchProfile.stroke ?? null, silhouette: Boolean(shape.sketchProfile.silhouette), sketchInset: shape.sketchProfile.inset ?? null }
+      : {}),
+    // A text's fill (#215) reads like a sketch body's: its stroke, and whether the counters are left out.
+    ...(shape.kind === "text" ? { textStroke: shape.textStroke ?? null, textSilhouette: Boolean(shape.textSilhouette), textStretch: Boolean(shape.textStretch), textVertical: Boolean(shape.textVertical), textTwoLines: Boolean(shape.textTwoLines), textPlate: Boolean(shape.textPlate), textSpacing: shape.textSpacing ?? 0, textKerning: Boolean(shape.textKerning), textLetterWidth: shape.textLetterWidth ?? 100, textFullCircle: Boolean(shape.textFullCircle), textPath: shape.textPath ?? null, textEdge: shape.textEdge ?? null } : {}),
+    // A name tag's key ring hole (#215), on the layers it goes through; the bottom one carries the ear.
+    ...(shape.kind === "text" && shape.textKeyring ? { textKeyring: shape.textKeyring } : {}),
+    ...(shape.kind === "text" && shape.textKeyring2 ? { textKeyring2: shape.textKeyring2 } : {}),
+    ...(shape.textCable ? { textCable: shape.textCable } : {}),
+    ...((shape.textFlush ?? shape.sketchProfile?.flush) ? { textFlush: shape.textFlush ?? shape.sketchProfile!.flush } : {}),
+    // The text on a tag's back, and the part that fills it with a colour.
+    ...(shape.textBack ? { textBack: shape.textBack } : {}),
+    ...(shape.textBackFill ? { textBackFill: true } : {}),
+    ...(shape.cylinderWrap ? { cylinderWrap: shape.cylinderWrap } : {}),
+    ...(shape.transparent ? { transparent: true } : {}),
+    ...(shape.keepShapeZone ? { keepShapeZone: true } : {}),
+    // A rounded box's own radius at each corner (back left, back right, front right, front left); cornerFillet set
+    // through update_object takes their place.
+    ...(shape.cornerFillets ? { cornerFillets: [...shape.cornerFillets] } : {}),
+    // A name tag's logo, without its outline: where it stands, its size and whether it is drawn with the letters.
+    ...(shape.textLogo ? { textLogo: { place: shape.textLogo.place, size: shape.textLogo.size, draw: shape.textLogo.draw } } : {}),
+    ...(shapeFinish(shape) ? { finish: shapeFinish(shape) } : {}),
+    ...(shape.multicolor ? { multicolor: true } : {}),
+    // A lid and an insert say which body they were made for.
+    ...(shape.lidFor ? { lidFor: shape.lidFor.body } : {}),
+    ...(shape.insertFor ? { insertFor: shape.insertFor.body } : {}),
+    ...(shape.vaseAssembled !== undefined ? { vaseAssembled: shape.vaseAssembled } : {}),
+    ...(shape.layeredText ? { layeredText: true } : {}),
+    ...(shape.layeredIcon ? { layeredIcon: true } : {}),
+    // A QR code (#553): the text and the choices it was made with.
+    ...(shape.qrCode ? { qrCode: shape.qrCode } : {}),
+    ...(shape.sbcBoard ? { sbcBoard: shape.sbcBoard } : {}),
+    ...(shape.fan ? { fan: shape.fan } : {}),
+    ...(shape.energyChain ? { energyChain: shape.energyChain } : {}),
+    ...(shape.foldingHandle ? { foldingHandle: shape.foldingHandle } : {}),
+    ...(shape.frenchCleat ? { frenchCleat: shape.frenchCleat } : {}),
+    // The settings only: the pockets' outlines are long and say nothing a caller needs.
+    ...(shape.toolInsert ? { toolInsert: { settings: shape.toolInsert.settings, pockets: shape.toolInsert.pockets.rings.length } } : {}),
+    // A surface texture: its settings (without raw pixel data or letter outlines), masks as a count, and whether it can still be changed.
+    ...(shape.surfaceTexture ? { surfaceTexture: mcpSurfaceTextureSummary(shape) } : {}),
+    ...(shape.surfaceTextureLayers?.length ? { surfaceTextureLayers: shape.surfaceTextureLayers.map((layer) => ({ pattern: layer.pattern, faces: layer.faces.length, ...(layer.region ? { region: layer.region.points.length } : {}) })) } : {}),
+    // Paint (paint.ts): how many strokes the body carries and the colours they show.
+    ...(shape.paint?.length ? { paint: { strokes: shape.paint.length, colors: paintColors(shape) } } : {}),
+    ...(shape.groupedShapes ? mcpGroupParts(shape.groupedShapes, left) : {}),
+  };
+}
+
+/**
+ * The sketch with the fill an MCP command asks for (#197), or null when it asks for none:
+ * `stroke` as an object sets the stroke (missing values keep the current ones), null or false
+ * makes it an area again; `silhouette` leaves the holes out or brings them back.
+ */
+export function mcpSketchFillProfile(profile: SketchProfile, params: Record<string, unknown>): SketchProfile | null {
+  const strokeRequested = params.stroke !== undefined;
+  const silhouetteRequested = typeof params.silhouette === "boolean";
+  if (!strokeRequested && !silhouetteRequested) return null;
+  const next: SketchProfile = { ...profile };
+  if (strokeRequested) {
+    if (params.stroke === null || params.stroke === false) {
+      delete next.stroke;
+    } else {
+      const stroke = normalizeSketchStroke({ ...DEFAULT_SKETCH_STROKE, ...profile.stroke, ...(params.stroke as object) });
+      if (!stroke) throw new Error("stroke needs a width above 0, or null for an area");
+      next.stroke = stroke;
+    }
+  }
+  if (silhouetteRequested) {
+    if (params.silhouette) next.silhouette = true;
+    else delete next.silhouette;
+  }
+  return next;
+}
+
+/** A text font an MCP command names: a font of one's own by id or by name becomes its id; null for anything else. */
+export function mcpTextFont(value: string) {
+  if (isCustomFontId(value)) return value;
+  const wanted = value.trim().toLowerCase();
+  return customFontList().find((font) => font.name.toLowerCase() === wanted)?.id ?? null;
+}
+
+/**
+ * The font an MCP command names for a Gridfinity bin's letters (#1308): a built-in one, or a font of one's own by its name
+ * or id. The shape defaults would drop any other without a word, so it is refused here.
+ */
+export function mcpGridfinityLabelFont(value: unknown) {
+  const font = typeof value !== "string" ? null : GRIDFINITY_LABEL_FONTS.includes(value) ? value : mcpTextFont(value);
+  if (!font) throw new Error(`gridfinityLabelFont must be one of ${GRIDFINITY_LABEL_FONTS.join(", ")}, or a font of one's own by its name or id (layerling_list_fonts)`);
+  return font;
+}
+
+/** The transition's values as the body shows them, under the names a command sets them by. */
+function mcpLoftSettings(shape: WorkplaneShape): Record<string, string | number> {
+  const m = loftMeasures(shape);
+  const { bottomLip, topLip } = loftEffectiveLips(m, shape.height);
+  return {
+    loftBottomOutline: m.bottomOutline, loftTopOutline: m.topOutline,
+    loftBottomWidth: m.bottomWidth, loftBottomDepth: m.bottomDepth, loftTopWidth: m.topWidth, loftTopDepth: m.topDepth,
+    loftBottomCorner: m.bottomCorner, loftTopCorner: m.topCorner, loftBottomSides: m.bottomSides, loftTopSides: m.topSides,
+    loftOffsetX: m.offsetX, loftOffsetZ: m.offsetZ, loftWall: m.wall, loftTopWall: m.topWall,
+    loftBottomLip: bottomLip, loftTopLip: topLip,
+    loftTwist: m.twist, loftTiltX: m.tiltX, loftTiltZ: m.tiltZ, loftSmooth: m.smooth, loftSegments: m.segments,
+    // Sections between the ends (#1034) go out as JSON text, as the flat answer has no lists; it is taken back as such.
+    ...(m.middles.length ? { loftSections: JSON.stringify(m.middles), loftThrough: m.through } : {}),
+  };
+}
+
+/** A measure as asked for, or as it was built where the shape held it to less or more. */
+function builtMeasure(asked: number | undefined, made: number) {
+  return asked !== undefined && Math.abs(asked - made) < 0.005 ? asked : Math.floor(made * 100 + 1e-6) / 100;
+}
+
+/** The sheet's measures as its section takes them, as the properties show them. */
+function mcpCorrugatedSettings(shape: WorkplaneShape): Record<string, string | number> {
+  const layout = corrugatedLayout({ ...shape, width: shapeWidth(shape) });
+  return {
+    corrugatedType: layout.type,
+    corrugatedThickness: builtMeasure(shape.corrugatedThickness, layout.thickness),
+    corrugatedPitch: builtMeasure(shape.corrugatedPitch, layout.pitch),
+  };
+}
+
+/** The bar's measures as its section takes them, as the properties show them: those its type has. */
+function mcpProfileBarSettings(shape: WorkplaneShape): Record<string, string | number> {
+  const layout = profileBarLayout({ ...shape, width: shapeWidth(shape), hole: false });
+  return {
+    profileBarType: layout.type,
+    profileBarWeb: builtMeasure(shape.profileBarWeb, layout.web),
+    profileBarFlange: builtMeasure(shape.profileBarFlange, layout.flange),
+    profileBarRadius: builtMeasure(shape.profileBarRadius, layout.radius),
+    ...(PROFILE_BAR_SLOT_TYPES.has(layout.type) ? { profileBarSlot: builtMeasure(shape.profileBarSlot, layout.slot) } : {}),
+    ...(layout.type === "slotted" ? { profileBarBore: builtMeasure(shape.profileBarBore, layout.bore) } : {}),
+    ...(shape.profileBarClearance !== undefined ? { profileBarClearance: builtMeasure(shape.profileBarClearance, normalizeProfileBarClearance(shape.profileBarClearance)) } : {}),
+  };
+}
+
+/** The shaped cylinder's values as built (shapedCylinderPlan), matching ShapeInspector. */
+function mcpShapedCylinderSettings(shape: WorkplaneShape): Record<string, string | number> {
+  const plan = shapedCylinderPlan({ width: shapeWidth(shape), depth: shapeDepth(shape), height: shape.height }, shape);
+  const bulges = shapedBulges(shape);
+  const built = builtMeasure;
+  return {
+    shapedTop: built(bulges.top, plan.top),
+    shapedBottom: built(bulges.bottom, plan.bottom),
+    shapedBottomMode: bulges.mode,
+    shapedTopRim: built(normalizeShapedRim(shape.shapedTopRim), plan.topRim),
+    shapedBottomRim: built(normalizeShapedRim(shape.shapedBottomRim), plan.bottomRim),
+    shapedWall: plan.wall === null ? 0 : built(normalizeShapedWall(shape.shapedWall) ?? plan.wall, plan.wall),
+    shapedSide: normalizeShapedSide(shape.shapedSide),
+    shapedWidest: normalizeShapedWidest(shape.shapedWidest),
+    shapedFullness: normalizeShapedFullness(shape.shapedFullness),
+  };
+}

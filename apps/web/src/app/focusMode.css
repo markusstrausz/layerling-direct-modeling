@@ -1,0 +1,625 @@
+/* Focus mode (Discussion #1554). The title row and the footer leave the editor; with their heights at 0 the ribbon
+   moves up and the 3D view and the sketch reach down to the window's edge, as everything below the bar is laid out
+   against these variables. The toolbar measures its height again when the mode changes. */
+html[data-focus-mode="on"] {
+  --editor-toolbar-title-height: 0px;
+  --editor-footer-height: 0px;
+}
+
+html[data-focus-mode="on"] .layerling-editor .toolbar-title-row,
+html[data-focus-mode="on"] .layerling-editor .dashboard-legal.editor-legal {
+  display: none;
+}
+
+/* The button that switches it on, beside the ribbon pin. */
+.toolbar-project-details.action-icon-button,
+.toolbar-focus-mode.action-icon-button {
+  width: 30px;
+  height: 30px;
+  color: #634729;
+}
+
+.toolbar-project-details.action-icon-button:hover,
+.toolbar-focus-mode.action-icon-button:hover {
+  color: var(--group-help);
+}
+
+html[data-theme="dark"] .toolbar-project-details.action-icon-button,
+html[data-theme="dark"] .toolbar-focus-mode.action-icon-button {
+  color: #e3d3c0;
+}
+
+html[data-theme="dark"] .toolbar-project-details.action-icon-button:hover,
+html[data-theme="dark"] .toolbar-focus-mode.action-icon-button:hover {
+  color: #f7f2ea;
+}
+
+/* The window with the design's name and description (Discussion #2998), right beside the name. */
+.toolbar-project-details.action-icon-button {
+  margin-inline-start: 4px;
+  flex-shrink: 0;
+}
+
+/* Where the title row leaves the name hardly any room, the name keeps all of it. The window is still in the command
+   search, in the bar of focus mode and on the start page. */
+.toolbar-title-row .toolbar-project-name {
+  container-type: inline-size;
+}
+
+@container (max-width: 110px) {
+  .toolbar-title-row .toolbar-project-details.action-icon-button {
+    display: none;
+  }
+}
+
+/* The small bar that keeps what the title row held, hung below the ribbon in the middle of the window. It is centred
+   by its margins, not shifted by a transform: the move hook reads the layout offset, and a shifted bar jumped by half
+   its width when grabbed. Moved, it stands where it was dropped (the hook sets left and top, right and margin go). */
+.focus-mode-bar {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  left: 0;
+  z-index: 3;
+  width: max-content;
+  margin: 0 auto;
+  display: flex;
+  height: 38px;
+  padding: 0 4px 0 2px;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--toolbar-bg);
+  border: 1px solid var(--toolbar-edge);
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(72, 53, 32, 0.16);
+}
+
+/* The bar in its usual spot of a narrow window would lie over the title bars of the panels at the right edge: they start
+   below it (10 px gap, the bar's 38 px and 8 px). A panel moved elsewhere carries its place in its style and keeps it. */
+html[data-focus-bar="over-panels"] .layerling-editor .shape-inspector {
+  top: calc(56px / var(--toolbar-scale, 1));
+}
+
+html[data-focus-bar="over-panels"] .edge-modifier-panel:not(.vase-drawing-window, .drawing-dimensions-window, .interactive-help-window),
+html[data-focus-bar="over-panels"] .split-panel,
+html[data-focus-bar="over-panels"] .top-action-panel,
+html[data-focus-bar="over-panels"] .layerling-editor > .editor-status {
+  top: calc(var(--editor-toolbar-height) + 56px);
+}
+
+html[data-focus-bar="over-panels"] .edge-modifier-panel:not(.vase-drawing-window, .drawing-dimensions-window, .interactive-help-window),
+html[data-focus-bar="over-panels"] .split-panel {
+  max-height: calc(100dvh - var(--editor-toolbar-height) - 70px);
+}
+
+/* Import, Export and Attachments scroll their body: it ends that much higher too, with the docked gap of 34 px (#2909). */
+html[data-focus-bar="over-panels"] .top-action-panel:not(.floating) > .export-dialog-body,
+html[data-focus-bar="over-panels"] .import-action-panel:not(.floating) > .top-action-body {
+  max-height: calc(100dvh - var(--editor-toolbar-height) - 144px);
+}
+
+/* The settings window of the 3D view begins below the bar as well: on a phone its X lay under it (audit gp34-68). The
+   other windows lie over the bar. */
+html[data-focus-bar="over-panels"] .workplane-stage > .workspace-modal {
+  padding-top: 56px;
+}
+
+/* On a phone the bar has no room for one button more: this one pushed the settings under the button that leaves focus
+   mode (audit gp34-68). The command search opens the name and description instead; the simple mode has no
+   search and so the room for this button. */
+@media (max-width: 560px) {
+  .focus-mode-bar:has([aria-haspopup="dialog"]) .toolbar-project-details.action-icon-button {
+    display: none;
+  }
+}
+
+.focus-mode-bar-grip {
+  display: flex;
+  width: 18px;
+  align-items: center;
+  justify-content: center;
+  color: #a08a72;
+  cursor: grab;
+  touch-action: none;
+}
+
+.focus-mode-bar.moving,
+.focus-mode-bar.moving .focus-mode-bar-grip {
+  cursor: grabbing;
+}
+
+.focus-mode-bar .action-icon-button {
+  width: 32px;
+  height: 30px;
+  align-self: center;
+  color: #634729;
+}
+
+.focus-mode-bar .action-icon-button .toolbar-search-icon,
+.focus-mode-bar .action-icon-button .toolbar-vector-art-icon {
+  color: inherit;
+}
+
+/* One size for every mark in the bar. The title row sizes its icons by rules of its own (.toolbar-title-home,
+   .toolbar-title-help), which do not reach here, so the house, the magnifier and the cog came out at the ribbon's
+   size beside a small question mark and arrows. */
+.focus-mode-bar .action-icon-button svg,
+.focus-mode-bar .guide-help-link svg {
+  width: 20px;
+  height: 20px;
+}
+
+.focus-mode-bar .editor-home-control svg {
+  width: 22px;
+  height: 22px;
+}
+
+.focus-mode-bar .guide-help-link {
+  width: 32px;
+  height: 30px;
+  align-self: center;
+  color: #634729;
+  opacity: 1;
+}
+
+.focus-mode-bar .guide-help-link:hover {
+  color: var(--group-help);
+}
+
+html[data-theme="dark"] .focus-mode-bar .guide-help-link {
+  color: #e3d3c0;
+}
+
+.focus-mode-bar .action-icon-button:hover:not(:disabled) {
+  color: var(--group-help);
+}
+
+.focus-mode-bar .action-icon-button:disabled {
+  opacity: 0.45;
+}
+
+/* The tabs as in the title row, only lower and with a little rounding where they meet the bar's edge. */
+.focus-mode-bar .focus-mode-bar-tabs {
+  height: 100%;
+  margin: 0 2px;
+}
+
+.focus-mode-bar .focus-mode-bar-tabs button {
+  padding: 0 12px;
+  font-size: 11px;
+}
+
+.focus-mode-bar .focus-mode-bar-tabs button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The design's name beside the tabs (Discussion #1678): the title row's field, a little lower and narrower, so a new
+   design can be named in focus mode too. */
+.focus-mode-bar .focus-mode-bar-name {
+  width: 220px;
+  margin: 0 4px;
+  align-self: center;
+}
+
+.focus-mode-bar .focus-mode-bar-name input {
+  height: 28px;
+  font-size: 13px;
+}
+
+@media (max-width: 760px) {
+  .focus-mode-bar .focus-mode-bar-name {
+    width: 130px;
+  }
+}
+
+html[data-theme="dark"] .focus-mode-bar {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] .focus-mode-bar-grip {
+  color: #8f7a63;
+}
+
+html[data-theme="dark"] .focus-mode-bar .action-icon-button {
+  color: #e3d3c0;
+}
+
+html[data-theme="dark"] .focus-mode-bar .action-icon-button:hover:not(:disabled) {
+  color: #f7f2ea;
+}
+
+/* A phone, or a very narrow window: the settings, the help and the way out of focus mode lay beyond the right edge, where
+   nothing reached them. The name gives way first, then the bar is pushed sideways with the finger. */
+@media (max-width: 560px) {
+  .focus-mode-bar {
+    max-width: calc(100% - 8px);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .focus-mode-bar > * {
+    flex-shrink: 0;
+  }
+
+  .focus-mode-bar .focus-mode-bar-name {
+    width: auto;
+    min-width: 72px;
+    flex: 1 1 72px;
+  }
+
+  .focus-mode-bar .focus-mode-bar-tabs button {
+    padding: 0 7px;
+  }
+
+  /* The way out stays in sight at the right end, however far the bar is pushed: a phone has no Esc. */
+  .focus-mode-bar .focus-mode-leave {
+    position: sticky;
+    /* Up to the bar's own edge, over its padding: no sliver of the button it covers beside it. */
+    right: -4px;
+    background: var(--toolbar-bg);
+  }
+}
+
+/* The narrowest phones: beside two tabs with long names the settings still lay under the way out. Everything is a little
+   closer, and the name takes what is left; where that is too little to read it, it goes. The command search and the
+   button for the name and description still change it. */
+@media (max-width: 400px) {
+  .focus-mode-bar {
+    width: 100%;
+    gap: 1px;
+  }
+
+  .focus-mode-bar .focus-mode-bar-grip {
+    width: 14px;
+  }
+
+  .focus-mode-bar .action-icon-button,
+  .focus-mode-bar .guide-help-link {
+    width: 30px;
+  }
+
+  .focus-mode-bar .focus-mode-bar-tabs button {
+    padding: 0 4px;
+  }
+
+  .focus-mode-bar .focus-mode-bar-name {
+    min-width: 0;
+    margin: 0;
+    flex-basis: 0;
+    flex-shrink: 1;
+    container-type: inline-size;
+  }
+
+  @container (max-width: 56px) {
+    .focus-mode-bar .focus-mode-bar-name > * {
+      display: none;
+    }
+  }
+}
+
+/* Preview and presentation (Discussion #2858). The bars leave the editor and give their heights to the view: the
+   ribbon writes its measured height on the page's root itself, so the variables are set here with !important. */
+html[data-view-mode] {
+  --editor-toolbar-height: 0px !important;
+  --editor-toolbar-title-height: 0px;
+  --editor-footer-height: 0px;
+}
+
+html[data-view-mode] .layerling-editor > .secondary-toolbar,
+html[data-view-mode] .layerling-editor > .dashboard-legal.editor-legal,
+html[data-view-mode] .layerling-editor .outliner-panel,
+html[data-view-mode] .layerling-editor .shape-inspector,
+html[data-view-mode] .workplane-stage > .camera-controls,
+html[data-view-mode] .workplane-stage > .grid-settings,
+html[data-view-mode] .workplane-stage > .workplane-empty-hint,
+html[data-view-mode] .workplane-stage > .shape-menu-home {
+  display: none !important;
+}
+
+/* The panels of a tool, at the top right, start below the way back in the preview, as below the focus mode's bar. */
+html[data-view-mode="preview"] .edge-modifier-panel:not(.vase-drawing-window, .drawing-dimensions-window, .interactive-help-window),
+html[data-view-mode="preview"] .split-panel,
+html[data-view-mode="preview"] .top-action-panel {
+  top: 52px;
+}
+
+html[data-view-mode="preview"] .edge-modifier-panel:not(.vase-drawing-window, .drawing-dimensions-window, .interactive-help-window),
+html[data-view-mode="preview"] .split-panel {
+  max-height: calc(100dvh - 66px);
+}
+
+html[data-view-mode="preview"] .top-action-panel:not(.floating) > .export-dialog-body,
+html[data-view-mode="preview"] .import-action-panel:not(.floating) > .top-action-body {
+  max-height: calc(100dvh - 140px);
+}
+
+/* The presentation keeps the model alone: no view cube, no counter, no status, no panel of a tool. */
+html[data-view-mode="presentation"] .layerling-editor > :not(.editor-body, .view-mode-exit),
+html[data-view-mode="presentation"] .workplane-stage > :not(.workplane-wrap),
+html[data-view-mode="presentation"] .workplane-plane > :not(.three-workplane-host) {
+  display: none !important;
+}
+
+/* In a sketch (Discussion #2954) the preview keeps the sheet, the badge of the mode and the panel of a tool or a
+   picture, which would be stuck without it; both and the revolve's 3D picture stand
+   below the way back and the bar of the selection. */
+html[data-view-mode] .sketch-workspace-stage > .camera-controls,
+html[data-view-mode] .sketch-workspace-stage > .grid-settings {
+  display: none !important;
+}
+
+html[data-view-mode="preview"] .sketch-workspace-stage > .shape-inspector {
+  display: flex !important;
+  top: 100px;
+  max-height: calc(100dvh - 114px);
+}
+
+html[data-view-mode="preview"] .sketch-revolve-preview {
+  top: 100px;
+}
+
+/* The presentation of a sketch: the lines and the filled areas alone, on the sheet's colour. */
+html[data-view-mode="presentation"] .sketch-workspace-stage > :not(.sketch-plate-wrap),
+html[data-view-mode="presentation"] .sketch-plate-wrap > :not(.sketch-plate),
+html[data-view-mode="presentation"] .sketch-plate > :not(.sketch-profile-fills, .sketch-stroke-preview, .sketch-segments),
+html[data-view-mode="presentation"] .sketch-segments path.construction {
+  display: none !important;
+}
+
+html[data-view-mode="presentation"] .sketch-segments path {
+  pointer-events: none;
+}
+
+/* Without the sheet behind them the brown lines would hardly show on the dark ground. */
+html[data-theme="dark"][data-view-mode="presentation"] .sketch-segments path {
+  stroke: #d9a066;
+}
+
+html[data-view-mode="presentation"] .sketch-plate,
+html[data-view-mode="presentation"] .sketch-plate * {
+  cursor: grab !important;
+}
+
+html[data-view-mode="presentation"] .sketch-plate.panning,
+html[data-view-mode="presentation"] .sketch-plate.panning * {
+  cursor: grabbing !important;
+}
+
+/* The way back, in the top right corner; in the presentation the turntable beside it. */
+.view-mode-exit {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 50;
+  display: flex;
+  gap: 6px;
+  transition: opacity 0.4s ease;
+}
+
+.view-mode-exit > button,
+.view-mode-background > button,
+.view-mode-save > button {
+  display: inline-flex;
+  height: 32px;
+  padding: 0 12px 0 10px;
+  align-items: center;
+  gap: 6px;
+  color: #634729;
+  font: inherit;
+  font-size: 13px;
+  background: var(--toolbar-bg);
+  border: 1px solid var(--toolbar-edge);
+  border-radius: 9px;
+  box-shadow: 0 6px 18px rgba(72, 53, 32, 0.16);
+  cursor: pointer;
+}
+
+.view-mode-exit > button:hover,
+.view-mode-background > button:hover,
+.view-mode-save > button:hover,
+.view-mode-exit > button:focus-visible,
+.view-mode-background > button:focus-visible,
+.view-mode-save > button:focus-visible,
+.view-mode-exit > button.active {
+  color: var(--group-help);
+}
+
+.view-mode-exit > button.active svg {
+  animation: view-mode-turntable 2.4s linear infinite;
+}
+
+@keyframes view-mode-turntable {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-mode-exit > button.active svg {
+    animation: none;
+  }
+}
+
+/* "Save" beside the turntable (Discussion #3031): its menu and what became of the file hang below the button. So does
+   the colour window of "Background" (Discussion #3092). */
+.view-mode-background,
+.view-mode-save {
+  position: relative;
+}
+
+.view-mode-background-menu,
+.view-mode-save-menu,
+.view-mode-save-note {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 20px));
+  margin: 0;
+  color: #634729;
+  font-size: 13px;
+  background: var(--toolbar-bg);
+  border: 1px solid var(--toolbar-edge);
+  border-radius: 9px;
+  box-shadow: 0 6px 18px rgba(72, 53, 32, 0.16);
+}
+
+.view-mode-save-menu {
+  display: grid;
+  padding: 4px;
+}
+
+.view-mode-background-menu {
+  display: grid;
+  width: min(270px, calc(100vw - 20px));
+  max-height: calc(100vh - 64px);
+  padding: 12px;
+  overflow-y: auto;
+  gap: 12px;
+}
+
+.view-mode-background-editor {
+  display: flex;
+  min-height: 34px;
+  padding: 6px 10px;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  background: none;
+  border: 1px solid var(--toolbar-edge);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.view-mode-background-editor:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.view-mode-background-editor svg {
+  flex: none;
+  opacity: 0;
+}
+
+.view-mode-background-editor[aria-pressed="true"] svg {
+  opacity: 1;
+}
+
+.view-mode-background-menu .workspace-hex-color-picker.react-colorful {
+  height: 140px;
+}
+
+.view-mode-background-footer {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.view-mode-save-note {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.view-mode-save-note[hidden] {
+  display: none;
+}
+
+/* On a phone the menu and the note hang from the whole row, so their left side stays on the screen. */
+@media (max-width: 600px) {
+  .view-mode-background,
+  .view-mode-save {
+    position: static;
+  }
+
+  /* Three buttons in a language with long words take two rows. */
+  .view-mode-exit {
+    left: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  .view-mode-exit > * {
+    pointer-events: auto;
+  }
+
+  .view-mode-exit > button,
+  .view-mode-background > button,
+  .view-mode-save > button {
+    white-space: nowrap;
+  }
+}
+
+.view-mode-save-note.failed {
+  font-weight: 600;
+}
+
+.view-mode-save-menu > button {
+  display: flex;
+  padding: 8px 10px;
+  align-items: flex-start;
+  gap: 10px;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.view-mode-save-menu > button svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.view-mode-save-menu > button span {
+  display: grid;
+  gap: 2px;
+}
+
+.view-mode-save-menu > button small {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.view-mode-save-menu > button:not(:disabled):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.view-mode-save-menu > .guide-help-link {
+  justify-self: end;
+}
+
+.view-mode-save-menu > button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.view-mode-exit.resting {
+  opacity: 0;
+}
+
+.view-mode-exit.resting:hover {
+  opacity: 1;
+}
+
+/* A key brings the group back; a click leaves the focus on its button and still lets it fade. Its own rule, so a
+   browser without :has() keeps the one above. */
+.view-mode-exit.resting:has(:focus-visible) {
+  opacity: 1;
+}
+
+html[data-theme="dark"] :is(.view-mode-exit, .view-mode-background, .view-mode-background-menu, .view-mode-save, .view-mode-save-menu) > button,
+html[data-theme="dark"] :is(.view-mode-background-menu, .view-mode-save-menu) .guide-help-link,
+html[data-theme="dark"] .view-mode-save-note {
+  color: #e3d3c0;
+}
+
+html[data-theme="dark"] :is(.view-mode-exit, .view-mode-background, .view-mode-background-menu, .view-mode-save, .view-mode-save-menu) > button:hover,
+html[data-theme="dark"] .view-mode-exit > button.active {
+  color: #f7f2ea;
+}
