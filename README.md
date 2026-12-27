@@ -34,6 +34,9 @@ Direct Modeling provides:
 - Move Face for planar STEP-backed and stored B-Rep bodies;
 - analytical planar-face rotation for supported box solids;
 - numerical move and angle input;
+- repeated Move Face and repeated face rotation on supported current B-Reps;
+- face extension through OCCT `stretchFace`;
+- direct reuse of the existing Chamfer and Fillet tools;
 - interactive previews with Apply and ESC cancellation;
 - reuse of the existing Chamfer and Fillet tools;
 - integration with the existing history, `.lyl` save/load, and STEP export paths.

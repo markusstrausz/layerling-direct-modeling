@@ -470,7 +470,7 @@ import { meshComponentShape, SEPARATE_PARTS_VERTEX_TOLERANCE } from "@/lib/separ
 import { meshFaceComponents as meshFaceComponentsOnGrid, meshPartCount, meshPartCountOfPositions, withCavitiesJoined } from "@/lib/meshPartCount";
 import { weldOnGrid } from "@/lib/gridWeld";
 import { carryPreservedShapeMetadata } from "@/lib/shapeMetadataCarry";
-import { callOffGeometryTask, meshHollowPositionsOffThread, meshOffsetPositionsOffThread, sectionShellPositionsOffThread, openWallPositionsOffThread, overhangFiguresOffThread, releaseIdleGeometryWorker, splitBoltOffThread, splitShapesByColorsOffThread, moveImportedPlanarFaceOffThread, rotateImportedPlanarFaceOffThread } from "@/lib/geometryWorker";
+import { callOffGeometryTask, meshHollowPositionsOffThread, meshOffsetPositionsOffThread, sectionShellPositionsOffThread, openWallPositionsOffThread, overhangFiguresOffThread, releaseIdleGeometryWorker, splitBoltOffThread, splitShapesByColorsOffThread, moveImportedPlanarFaceOffThread, rotateImportedPlanarFaceOffThread, extendImportedPlanarFaceOffThread } from "@/lib/geometryWorker";
 import { colorSplitRefusalText, colorSplitSource, fitColorPieces } from "@/lib/colorSplitShapes";
 import { COLOR_SPLIT_DEPTH_MAX } from "@/lib/colorSplit";
 import { DEFAULT_SHELL_OPEN_WALL, SHELL_OPEN_WALL_MAX_CELLS, normalizeShellOpenWall, type ShellOpenWall } from "@/lib/shellOpenWall";
@@ -3907,7 +3907,7 @@ export function LayerlingEditor({
   const [directError, setDirectError] = useState<string | null>(null);
   const [directPreviewBusy, setDirectPreviewBusy] = useState(false);
   const [directDistance, setDirectDistance] = useState(0);
-  const [directOperation, setDirectOperation] = useState<"move" | "rotate">("move");
+  const [directOperation, setDirectOperation] = useState<"move" | "rotate" | "extend">("move");
   const [directAngle, setDirectAngle] = useState(0);
   const [directResetVersion, setDirectResetVersion] = useState(0);
   const [directDragCancelVersion, setDirectDragCancelVersion] = useState(0);
@@ -32917,6 +32917,61 @@ export function LayerlingEditor({
     directPreviewTimerRef.current = setTimeout(runLatestPreview, 150);
   }, [directFace, shapes]);
 
+  const previewDirectFaceExtension = useCallback((distance: number) => {
+    const request = ++directPreviewRequestRef.current;
+    if (directPreviewTimerRef.current) clearTimeout(directPreviewTimerRef.current);
+    directPreviewTimerRef.current = null;
+    directPreviewLatestRef.current = null;
+    setDirectDistance(distance);
+    setDirectPreviewBusy(false);
+    if (!directFace || distance === 0) {
+      setDirectPreview(null);
+      setDirectError(null);
+      return;
+    }
+    const source = shapes.find((shape) => shape.id === directFace.shapeId);
+    if (!source) {
+      setDirectPreview(null);
+      setDirectError(t("directModeling.operationRefused"));
+      return;
+    }
+    setDirectPreview(null);
+    setDirectError(null);
+    setDirectPreviewBusy(true);
+    directPreviewLatestRef.current = { request, shape: source, face: directFace, distance };
+    const runLatestPreview = () => {
+      directPreviewTimerRef.current = null;
+      if (directPreviewRunningRef.current) return;
+      const job = directPreviewLatestRef.current;
+      if (!job) return;
+      directPreviewLatestRef.current = null;
+      directPreviewRunningRef.current = true;
+      void extendImportedPlanarFaceOffThread(job.shape, job.face, job.distance).then((result) => {
+        if (job.request !== directPreviewRequestRef.current) return;
+        if (!result.ok) {
+          setDirectPreview(null);
+          setDirectError(t("directModeling.operationRefused"));
+        } else {
+          setDirectPreview(result.shape);
+          setDirectError(null);
+        }
+      }).catch(() => {
+        if (job.request === directPreviewRequestRef.current) {
+          setDirectPreview(null);
+          setDirectError(t("directModeling.operationRefused"));
+        }
+      }).finally(() => {
+        directPreviewRunningRef.current = false;
+        if (directPreviewLatestRef.current) {
+          directPreviewTimerRef.current = setTimeout(runLatestPreview, 100);
+        } else if (job.request === directPreviewRequestRef.current) {
+          setDirectPreviewBusy(false);
+        }
+      });
+    };
+    directPreviewTimerRef.current = setTimeout(runLatestPreview, 150);
+  }, [directFace, shapes]);
+
   const applyDirectFaceMove = useCallback(() => {
     if (!directPreview || directPreviewBusy) return;
     const next = shapes.map((shape) => shape.id === directPreview.id ? directPreview : shape);
@@ -34568,6 +34623,7 @@ export function LayerlingEditor({
               setDirectOperation(operation);
             }}
             onAnglePreview={previewDirectFaceRotation}
+            onExtendPreview={previewDirectFaceExtension}
             onApply={applyDirectFaceMove}
             onCancel={() => {
               directPreviewRequestRef.current += 1;

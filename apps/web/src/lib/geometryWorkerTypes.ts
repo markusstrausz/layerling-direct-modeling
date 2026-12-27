@@ -3,7 +3,7 @@ import type { PreparedImportedMeshDisplay } from "@/lib/importedMeshDisplay";
 import type { WorkplaneShape } from "@/types/layerling";
 
 /** What the page asks the geometry worker (workers/geometry.worker.ts) to work out. */
-export type GeometryTask = "group" | "split" | "splitConnectors" | "stl" | "obj" | "step" | "stepExport" | "meshExport" | "estimate" | "simplify" | "simplifyForget" | "simplifyPainted" | "partColors" | "meshOffset" | "meshHollow" | "sectionShell" | "openWall" | "face" | "directFaceMove" | "directFaceRotate" | "flexi" | "adapter" | "blend" | "looseBricks" | "lid" | "lidTop" | "lidRooms" | "boltSplit" | "colorSplit" | "heightBands" | "mold" | "moldCheck" | "moldCheckForget" | "clearance" | "printCheck" | "layerCheck" | "overhangFigures" | "warm";
+export type GeometryTask = "group" | "split" | "splitConnectors" | "stl" | "obj" | "step" | "stepExport" | "meshExport" | "estimate" | "simplify" | "simplifyForget" | "simplifyPainted" | "partColors" | "meshOffset" | "meshHollow" | "sectionShell" | "openWall" | "face" | "directFaceMove" | "directFaceRotate" | "directFaceExtend" | "flexi" | "adapter" | "blend" | "looseBricks" | "lid" | "lidTop" | "lidRooms" | "boltSplit" | "colorSplit" | "heightBands" | "mold" | "moldCheck" | "moldCheckForget" | "clearance" | "printCheck" | "layerCheck" | "overhangFigures" | "warm";
 
 export interface GeometryWorkerRequest {
   requestId: number;
@@ -55,7 +55,7 @@ export function resultMeshes(task: GeometryTask, result: unknown): Array<Importe
   // (A mesh the worker no longer keeps is answered with `missing` and no positions.)
   if (task === "simplify") return (result as { positions?: number[] }).positions ? [{ positions: (result as { positions: number[] }).positions } as ImportedMesh] : [];
   if (task === "simplifyPainted") return [(result as WorkplaneShape | null)?.importedMesh];
-  if (task === "directFaceMove" || task === "directFaceRotate") return [(result as { ok?: boolean; shape?: WorkplaneShape } | null)?.shape?.importedMesh];
+  if (task === "directFaceMove" || task === "directFaceRotate" || task === "directFaceExtend") return [(result as { ok?: boolean; shape?: WorkplaneShape } | null)?.shape?.importedMesh];
   // A mesh offset (Issue #1562) or a mesh hollowing is not listed: its world positions are moved into the body's own frame on the page, so a
   // display prepared here for them would never be found.
   return [];

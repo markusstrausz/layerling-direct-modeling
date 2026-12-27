@@ -1,7 +1,7 @@
 import { asPageTask, kernelBroke, manifoldFaults, measuredForView, standInsMade } from "@/lib/manifoldHandle";
 import { isKernelMemoryFault } from "@/lib/kernelFault";
 import type { DirectFaceSelection, DirectModelingResult } from "@/lib/directModeling";
-import { moveImportedPlanarFace, rotateImportedPlanarFace } from "@/lib/geometryOperationService";
+import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace } from "@/lib/geometryOperationService";
 import type { StretchOptions } from "@/lib/stretchPattern";
 import type { WorkplaneWorkspaceSettings } from "@/types/layerling";
 import { splitBoltForShape, type BoltSplitOptions, type BoltSplitShapeResult } from "@/lib/boltSplit";
@@ -763,6 +763,22 @@ export function rotateImportedPlanarFaceOffThread(
     "directFaceRotate",
     { shape, face, angle },
     () => rotateImportedPlanarFace(shape, face, angle),
+    () => ({ ok: false, reason: t("directModeling.operationRefused") }),
+    signal,
+    true,
+  );
+}
+
+export function extendImportedPlanarFaceOffThread(
+  shape: WorkplaneShape,
+  face: DirectFaceSelection,
+  distance: number,
+  signal?: AbortSignal,
+): Promise<DirectModelingResult> {
+  return runGeometryTask(
+    "directFaceExtend",
+    { shape, face, distance },
+    () => extendImportedPlanarFace(shape, face, distance),
     () => ({ ok: false, reason: t("directModeling.operationRefused") }),
     signal,
     true,

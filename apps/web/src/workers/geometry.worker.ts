@@ -33,7 +33,7 @@ import { importedShapesFromObj } from "@/lib/objImport";
 import { importedShapeFromStl, type MeshPlacement, type StlReadOptions } from "@/lib/stlImport";
 import { importedShapesFromStepFile } from "@/lib/stepFileImport";
 import { setLanguage } from "@/lib/i18n";
-import { moveImportedPlanarFace, rotateImportedPlanarFace } from "@/lib/geometryOperationService";
+import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace } from "@/lib/geometryOperationService";
 import type { ModelSplitPlane } from "@/lib/modelSplit";
 import type { SplitConnectorOptions } from "@/lib/splitConnectors";
 import type { SurfaceTextureSettings } from "@/lib/surfaceTexture";
@@ -61,7 +61,7 @@ self.postMessage(buildMessage());
 let queue: Promise<void> = Promise.resolve();
 
 /** Tasks that read files or forget kept work: they build no body's display mesh, so they need not wait for Manifold. */
-const MANIFOLD_FREE_TASKS = new Set<GeometryWorkerRequest["task"]>(["stl", "obj", "step", "directFaceMove", "directFaceRotate", "simplifyForget", "moldCheckForget", "partColors"]);
+const MANIFOLD_FREE_TASKS = new Set<GeometryWorkerRequest["task"]>(["stl", "obj", "step", "directFaceMove", "directFaceRotate", "directFaceExtend", "simplifyForget", "moldCheckForget", "partColors"]);
 makeOnlyToKeep();
 self.onmessage = (event: MessageEvent<GeometryWorkerRequest>) => {
   // A request that fails past its own catch (an answer that cannot be sent) must not stop the ones after it.
@@ -223,6 +223,9 @@ async function handleRequest(event: MessageEvent<GeometryWorkerRequest>) {
     } else if (request.task === "directFaceRotate") {
       const { shape, face, angle } = args as { shape: WorkplaneShape; face: DirectFaceSelection; angle: number };
       result = await rotateImportedPlanarFace(shape, face, angle);
+    } else if (request.task === "directFaceExtend") {
+      const { shape, face, distance } = args as { shape: WorkplaneShape; face: DirectFaceSelection; distance: number };
+      result = await extendImportedPlanarFace(shape, face, distance);
     } else if (request.task === "warm") {
       await getManifoldRuntime();
       result = null;

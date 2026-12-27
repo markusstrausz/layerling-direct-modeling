@@ -5,11 +5,13 @@
 - **Implemented:** Move Face on whole rotated STEP bodies.
 - **Implemented:** Move Face on stored `cadBrep` bodies.
 - **Implemented:** repeated Move Face previews and commits for current stored B-Reps.
+- **Implemented:** repeated face rotation on stored/imported B-Reps through OCCT `draft`.
+- **Implemented:** face extension through OCCT `stretchFace`.
+- **Implemented:** direct Chamfer/Fillet actions reuse the existing edge modifier kernel workflow.
 - **Implemented:** safe refusal of repeated face rotation on changed `cadBrep` bodies.
 - **Implemented:** local-to-world position conversion for rotated STEP/B-Rep Move Face results.
 - **Tested:** 100 x 60 x 40 mm box, x/y/z faces, +/-45 degree rotations, STEP round trips.
 - **Tested:** whole rotated STEP Move Face and repeated Move Face on stored B-Rep.
-- **Restricted:** repeated rotation on an already rotated/changed B-Rep.
 - **Restricted:** edge-treated, mirrored, grouped, scaled or parametric bodies.
 - **Not implemented:** stable OCCT face/edge identity records across arbitrary topology changes.
 
@@ -44,10 +46,10 @@ The implementation currently has the following paths:
 | Source operation | Move Face | Rotate Face | Chamfer/Fillet | STEP export/import |
 |---|---|---|---|---|
 | Original axis-aligned box | Implemented and tested | Implemented and tested | Implemented in the classic edge path | Tested |
-| Move Face -> Move Face | Implemented for `cadBrep` boxes | Restricted | Classic edge tools remain available | Tested |
-| Move Face -> Rotate Face | Not yet repeated on the changed B-Rep | Restricted | Not yet composed | TBD |
-| Rotate Face -> Move Face | Implemented for stored `cadBrep` | Repeated rotation is rejected | Existing classic edge flow may work only if 6 planar face topology remains valid | Tested |
-| Rotate Face -> Fillet/Chamfer | Restricted until kernel continuation is tested | Repeated rotation rejected | Existing edge tool is a separate classic kernel path | Import/export remains subject to bake support |
+| Move Face -> Move Face | Implemented for `cadBrep` boxes | Implemented through OCCT draft for supported planar faces | Classic edge tools remain available | Tested |
+| Move Face -> Rotate Face | Implemented for stored B-Reps | Implemented through OCCT draft | Can reuse existing edge tools for supported solids | Tested |
+| Rotate Face -> Move Face | Implemented for stored `cadBrep` | Implemented through OCCT draft | Existing classic edge flow may work only if topology remains valid | Tested |
+| Rotate Face -> Fillet/Chamfer | Restricted until kernel continuation is tested | Implemented for supported planar B-Reps | Existing edge tool is a separate classic kernel path | Import/export remains subject to bake support |
 | Fillet/Chamfer -> Move Face | Rejected for edge-treated bodies | Rejected for edge-treated bodies | Implemented in the classic workflow | Existing behavior retained |
 | Whole rotated STEP body -> Move Face | Implemented; local shift converted to world coordinates | Restricted | Restricted | B-Rep/STEP export uses the existing import path |
 | Repeated Move Face -> Move Face | Implemented for stored `cadBrep` | Not implemented | Restricted | Not yet composed in a dedicated test |
@@ -79,7 +81,9 @@ Mirrors, groups, edge treatments, parametric sources and scaled imported bodies 
 
 ## Repeated rotation
 
-Repeated `Rotate Face` on `shape.cadBrep` is not implemented. The code returns a clear refusal instead of reconstructing an eight-vertex approximation from current bounding-box dimensions. This prevents a new analytic rotation from accidentally discarding the previous topological result.
+Repeated `Rotate Face` uses the current solid and geometrically re-identifies the selected planar face. It calls OCCT `draft` with a neutral plane through the selected face's edge axis. The result is validated as a single solid with positive volume before it replaces the stored B-Rep or STEP-backed mesh.
+
+Unsupported or ambiguous face references are refused; the operation never reconstructs a changed body from original primitive dimensions.
 
 ## Files
 
@@ -103,6 +107,8 @@ The focused Direct Modeling E2E suite contains:
 - STEP-backed analytic rotation and STEP reimport;
 - Move Face on a STEP body with a 30-degree placement rotation;
 - repeated Move Face on a stored `cadBrep`;
-- explicit refusal of repeated face rotation on changed `cadBrep`.
+- STEP face extension through OCCT `stretchFace`;
+- repeated Move Face and repeated face rotation on changed `cadBrep`;
+- direct reuse of the existing Chamfer/Fillet edge workflow.
 
 The focused unit suite covers the existing Direct Modeling axis and Move Face behavior. The repository TypeScript typecheck passes.

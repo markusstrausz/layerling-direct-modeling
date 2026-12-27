@@ -72,6 +72,125 @@ function rotateLocalShiftToWorld(shape: WorkplaneShape, local: { x: number; y: n
   return new THREE.Vector3(local.x, local.y, local.z).applyQuaternion(quaternion);
 }
 
+function directFaceCandidate(
+  kernel: import("occt-wasm").OcctKernel,
+  solid: ShapeHandle,
+  face: DirectFaceSelection,
+): ShapeHandle | null {
+  if (!face.pointLocal || !face.normalLocal) return null;
+  const point = { x: face.pointLocal[0], y: face.pointLocal[1], z: face.pointLocal[2] };
+  const matches = kernel.getSubShapes(solid, "face").filter((candidate) => {
+    if (kernel.surfaceType(candidate) !== "plane") return false;
+    const { u, v } = kernel.uvFromPoint(candidate, point);
+    if (kernel.classifyPointOnFace(candidate, u, v) === "out") return false;
+    const projected = kernel.projectPointOnFace(candidate, point);
+    if (Math.hypot(projected.x - point.x, projected.y - point.y, projected.z - point.z) > 0.02) return false;
+    const normal = kernel.surfaceNormal(candidate, u, v);
+    if (kernel.shapeOrientation(candidate) === "reversed") {
+      normal.x *= -1;
+      normal.y *= -1;
+      normal.z *= -1;
+    }
+    const length = Math.hypot(normal.x, normal.y, normal.z);
+    if (length < 1e-8) return false;
+    return (normal.x * face.normalLocal![0] + normal.y * face.normalLocal![1] + normal.z * face.normalLocal![2]) / length > 0.999;
+  });
+  if (matches.length === 1) return matches[0];
+  const normalMatches = kernel.getSubShapes(solid, "face").filter((candidate) => {
+    if (kernel.surfaceType(candidate) !== "plane") return false;
+    const uv = kernel.uvBounds(candidate);
+    const normal = kernel.surfaceNormal(candidate, (uv.uMin + uv.uMax) / 2, (uv.vMin + uv.vMax) / 2);
+    if (kernel.shapeOrientation(candidate) === "reversed") {
+      normal.x *= -1;
+      normal.y *= -1;
+      normal.z *= -1;
+    }
+    const length = Math.hypot(normal.x, normal.y, normal.z);
+    if (length < 1e-8) return false;
+    return (normal.x * face.normalLocal![0] + normal.y * face.normalLocal![1] + normal.z * face.normalLocal![2]) / length > 0.999;
+  });
+  if (normalMatches.length === 1) return normalMatches[0];
+  const axisMatches = kernel.getSubShapes(solid, "face").filter((candidate) => {
+    if (kernel.surfaceType(candidate) !== "plane") return false;
+    const uv = kernel.uvBounds(candidate);
+    const normal = kernel.surfaceNormal(candidate, (uv.uMin + uv.uMax) / 2, (uv.vMin + uv.vMax) / 2);
+    if (kernel.shapeOrientation(candidate) === "reversed") {
+      normal.x *= -1;
+      normal.y *= -1;
+      normal.z *= -1;
+    }
+    const length = Math.hypot(normal.x, normal.y, normal.z);
+    if (length < 1e-8) return false;
+    const component = face.axis === "x" ? normal.x : face.axis === "y" ? normal.y : normal.z;
+    return Math.abs(component) / length > 0.98 && component * face.side > 0;
+  });
+  return axisMatches.length === 1 ? axisMatches[0] : null;
+}
+
+function faceRotationAxis(
+  kernel: import("occt-wasm").OcctKernel,
+  faceHandle: ShapeHandle,
+  face: DirectFaceSelection,
+): { point: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number }; splitNormal: { x: number; y: number; z: number } } | null {
+  const directionAxis = face.axis === "x" ? "z" : face.axis === "y" ? "x" : "y";
+  const splitNormal = face.axis === "x"
+    ? { x: 0, y: 1, z: 0 }
+    : face.axis === "y"
+      ? { x: 0, y: 0, z: 1 }
+      : { x: 1, y: 0, z: 0 };
+  for (const edge of kernel.getSubShapes(faceHandle, "edge")) {
+    const vertices = kernel.getSubShapes(edge, "vertex");
+    if (vertices.length !== 2) continue;
+    const a = kernel.vertexPosition(vertices[0]);
+    const b = kernel.vertexPosition(vertices[1]);
+    const delta = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+    const length = Math.hypot(delta.x, delta.y, delta.z);
+    if (length < 1e-6) continue;
+    const direction = { x: delta.x / length, y: delta.y / length, z: delta.z / length };
+    const dominant = directionAxis === "x"
+      ? direction.x
+      : directionAxis === "y"
+        ? direction.y
+        : direction.z;
+    if (Math.abs(Math.abs(dominant) - 1) > 1e-5) continue;
+    return {
+      point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 },
+      direction: directionAxis === "x"
+        ? { x: dominant > 0 ? 1 : -1, y: 0, z: 0 }
+        : directionAxis === "y"
+          ? { x: 0, y: dominant > 0 ? 1 : -1, z: 0 }
+          : { x: 0, y: 0, z: dominant > 0 ? 1 : -1 },
+      splitNormal,
+    };
+  }
+  return null;
+}
+
+function rotateOneSideOfSolid(
+  kernel: import("occt-wasm").OcctKernel,
+  solid: ShapeHandle,
+  faceHandle: ShapeHandle,
+  face: DirectFaceSelection,
+  angleDeg: number,
+): ShapeHandle | null {
+  if (angleDeg === 0) return solid;
+  const axis = faceRotationAxis(kernel, faceHandle, face);
+  if (!axis) return null;
+  try {
+    const drafted = kernel.draft(
+      solid,
+      faceHandle,
+      angleDeg * Math.PI / 180,
+      axis.splitNormal,
+      { origin: axis.point, normal: axis.splitNormal },
+    );
+    const validated = validateSingleSolid(kernel, drafted);
+    return validated.ok ? validated.solid : null;
+  } catch {
+    return null;
+  }
+}
+
 function rotatedBoxVertices(width: number, depth: number, height: number, face: DirectFaceSelection, angleDeg: number): Point3[] {
   const angle = angleDeg * Math.PI / 180;
   const tan = Math.tan(angle);
@@ -121,8 +240,6 @@ export async function rotateImportedPlanarFace(
     || shape.locked
     || shape.groupedShapes?.length
     || shape.groupOperation
-    || shape.edgeTreatments?.length
-    || shape.edgeTreatmentHistory?.length
     || shape.parametricSource
     || shape.mirrorX
     || shape.mirrorY
@@ -134,10 +251,11 @@ export async function rotateImportedPlanarFace(
   }
 
   const imported = shape.kind === "mesh" && Boolean(shape.importedMesh?.brepStep);
+  const storedBrep = shape.kind === "box" && Boolean(shape.cadBrep);
   if (shape.kind !== "box" && !imported) {
     return { ok: false, reason: "Direct face rotation is limited to simple box solids." };
   }
-  if (shape.kind === "box" && (shape.cadBrep || shape.importedMesh || shape.hole)) {
+  if (shape.kind === "box" && !storedBrep && (shape.importedMesh || shape.hole)) {
     return { ok: false, reason: "Direct face rotation is limited to unmodified box primitives." };
   }
   if (imported && (shape.width !== shape.importedMesh?.baseWidth
@@ -152,32 +270,89 @@ export async function rotateImportedPlanarFace(
   if (!kernel) throw new Error("The OpenCascade kernel did not finish loading.");
   const mark = kernel.checkpoint();
   try {
-    if (imported) {
-      const body = kernel.importStep(shape.importedMesh!.brepStep!);
+    if (imported || storedBrep) {
+      const body = imported
+        ? kernel.importStep(shape.importedMesh!.brepStep!)
+        : fromBrepSafe(kernel, shape.cadBrep!);
       const original = validateSingleSolid(kernel, body);
       if (!original.ok) return original;
-      const faces = kernel.getSubShapes(original.solid, "face");
-      if (faces.length !== 6 || faces.some((candidate) => kernel.surfaceType(candidate) !== "plane")) {
-        return { ok: false, reason: "Direct face rotation is limited to a simple box with six planar faces." };
+      const candidate = directFaceCandidate(kernel, original.solid, face);
+      if (!candidate) return { ok: false, reason: "Could not uniquely identify the selected planar face." };
+      const boolRotated = rotateOneSideOfSolid(kernel, original.solid, candidate, face, angleDeg);
+      if (!boolRotated) return { ok: false, reason: "The repeated face rotation could not produce a valid solid." };
+      const validated = validateSingleSolid(kernel, boolRotated);
+      if (!validated.ok) return validated;
+
+      const bounds = kernel.getBoundingBox(validated.solid, false);
+      const centerX = (bounds.xmin + bounds.xmax) / 2;
+      const centerZ = (bounds.zmin + bounds.zmax) / 2;
+      const normalized = kernel.translate(validated.solid, -centerX, -bounds.ymin, -centerZ);
+      const normalizedValidation = validateSingleSolid(kernel, normalized);
+      if (!normalizedValidation.ok) return normalizedValidation;
+      const resultMesh = kernel.tessellate(normalizedValidation.solid);
+      const positions: number[] = [];
+      const normals: number[] = [];
+      for (const index of resultMesh.indices) {
+        const offset = index * 3;
+        positions.push(resultMesh.positions[offset], resultMesh.positions[offset + 1], resultMesh.positions[offset + 2]);
+        normals.push(resultMesh.normals[offset], resultMesh.normals[offset + 1], resultMesh.normals[offset + 2]);
       }
-      if (!face.pointLocal || !face.normalLocal) {
-        return { ok: false, reason: "Could not uniquely identify the selected planar face." };
+      const resultWidth = bounds.xmax - bounds.xmin;
+      const resultDepth = bounds.zmax - bounds.zmin;
+      const resultHeight = bounds.ymax - bounds.ymin;
+      if (![resultWidth, resultDepth, resultHeight].every((value) => Number.isFinite(value) && value >= 0.01)) {
+        return { ok: false, reason: "The repeated rotation would make the solid too small." };
       }
-      const point = { x: face.pointLocal[0], y: face.pointLocal[1], z: face.pointLocal[2] };
-      const candidates = faces.filter((candidate) => {
-        const { u, v } = kernel.uvFromPoint(candidate, point);
-        if (kernel.classifyPointOnFace(candidate, u, v) === "out") return false;
-        const projected = kernel.projectPointOnFace(candidate, point);
-        if (Math.hypot(projected.x - point.x, projected.y - point.y, projected.z - point.z) > 0.02) return false;
-        const normal = kernel.surfaceNormal(candidate, u, v);
-        if (kernel.shapeOrientation(candidate) === "reversed") {
-          normal.x *= -1; normal.y *= -1; normal.z *= -1;
-        }
-        const length = Math.hypot(normal.x, normal.y, normal.z);
-        const dot = (normal.x * face.normalLocal![0] + normal.y * face.normalLocal![1] + normal.z * face.normalLocal![2]) / length;
-        return dot > 0.999;
-      });
-      if (candidates.length !== 1) return { ok: false, reason: "Could not uniquely identify the selected planar face." };
+      const worldShift = rotateLocalShiftToWorld(shape, { x: centerX, y: bounds.ymin, z: centerZ });
+      if (storedBrep) {
+        const nextX = shape.x + worldShift.x;
+        const nextZ = shape.z + worldShift.z;
+        const nextElevation = (shape.elevation ?? 0) + worldShift.y;
+        return {
+          ok: true,
+          shape: {
+            ...shape,
+            x: nextX,
+            z: nextZ,
+            elevation: nextElevation,
+            width: resultWidth,
+            depth: resultDepth,
+            height: resultHeight,
+            size: Math.max(resultWidth, resultDepth),
+            cadBrep: kernel.toBREP(normalizedValidation.solid),
+            cadBrepFrame: { x: nextX, z: nextZ, elevation: nextElevation, width: resultWidth, depth: resultDepth, height: resultHeight },
+            cadPrimitiveFrame: undefined,
+          },
+        };
+      }
+      const mesh = shape.importedMesh!;
+      return {
+        ok: true,
+        shape: {
+          ...shape,
+          x: shape.x + worldShift.x,
+          z: shape.z + worldShift.z,
+          elevation: (shape.elevation ?? 0) + worldShift.y,
+          width: resultWidth,
+          depth: resultDepth,
+          height: resultHeight,
+          size: Math.max(resultWidth, resultDepth),
+          importedMesh: {
+            ...mesh,
+            sourceFormat: mesh.sourceFormat ?? "step",
+            positions,
+            normals,
+            baseWidth: resultWidth,
+            baseDepth: resultDepth,
+            baseHeight: resultHeight,
+            triangleCount: resultMesh.triangleCount,
+            partTriangleCounts: undefined,
+            storageResourceId: undefined,
+            assetId: undefined,
+            brepStep: kernel.exportStep(normalizedValidation.solid),
+          },
+        },
+      };
     }
 
     const width = shape.width;
@@ -272,6 +447,120 @@ export async function rotateImportedPlanarFace(
       cadPrimitiveFrame: undefined,
     };
     return { ok: true, shape: resultShape };
+  } catch (error) {
+    if (isKernelMemoryFault(error)) dropOcctKernel();
+    throw error;
+  } finally {
+    if (occtKernel() === kernel) {
+      try { kernel.releaseSince(mark); } catch (error) { if (isKernelMemoryFault(error)) dropOcctKernel(); }
+    }
+  }
+}
+
+export async function extendImportedPlanarFace(
+  shape: WorkplaneShape,
+  face: DirectFaceSelection,
+  distance: number,
+): Promise<DirectModelingResult> {
+  const imported = shape.kind === "mesh" && Boolean(shape.importedMesh?.brepStep);
+  const storedBrep = shape.kind === "box" && Boolean(shape.cadBrep);
+  if (shape.id !== face.shapeId
+    || shape.locked
+    || shape.groupedShapes?.length
+    || shape.groupOperation
+    || shape.parametricSource
+    || shape.mirrorX
+    || shape.mirrorY
+    || shape.mirrorZ
+    || (!imported && !storedBrep)
+    || !face.pointLocal
+    || !face.normalLocal
+    || !Number.isFinite(distance)
+    || distance === 0) {
+    return { ok: false, reason: "Face extension requires an unchanged supported B-Rep solid." };
+  }
+
+  await loadBrepWithOcct();
+  const kernel = occtKernel();
+  if (!kernel) throw new Error("The OpenCascade kernel did not finish loading.");
+  const mark = kernel.checkpoint();
+  try {
+    const body = imported
+      ? kernel.importStep(shape.importedMesh!.brepStep!)
+      : fromBrepSafe(kernel, shape.cadBrep!);
+    const original = validateSingleSolid(kernel, body);
+    if (!original.ok) return original;
+    const candidate = directFaceCandidate(kernel, original.solid, face);
+    if (!candidate) return { ok: false, reason: "Could not uniquely identify the selected planar face." };
+    const extended = kernel.stretchFace(original.solid, candidate, distance);
+    const validated = validateSingleSolid(kernel, extended);
+    if (!validated.ok) return validated;
+
+    const bounds = kernel.getBoundingBox(validated.solid, false);
+    const centerX = (bounds.xmin + bounds.xmax) / 2;
+    const centerZ = (bounds.zmin + bounds.zmax) / 2;
+    const normalized = kernel.translate(validated.solid, -centerX, -bounds.ymin, -centerZ);
+    const normalizedValidation = validateSingleSolid(kernel, normalized);
+    if (!normalizedValidation.ok) return normalizedValidation;
+
+    const width = bounds.xmax - bounds.xmin;
+    const depth = bounds.zmax - bounds.zmin;
+    const height = bounds.ymax - bounds.ymin;
+    if (![width, depth, height].every((value) => Number.isFinite(value) && value >= 0.01)) {
+      return { ok: false, reason: "The face extension would make the solid invalid." };
+    }
+    const resultMesh = kernel.tessellate(normalizedValidation.solid);
+    const positions: number[] = [];
+    const normals: number[] = [];
+    for (const index of resultMesh.indices) {
+      const offset = index * 3;
+      positions.push(resultMesh.positions[offset], resultMesh.positions[offset + 1], resultMesh.positions[offset + 2]);
+      normals.push(resultMesh.normals[offset], resultMesh.normals[offset + 1], resultMesh.normals[offset + 2]);
+    }
+    const worldShift = rotateLocalShiftToWorld(shape, { x: centerX, y: bounds.ymin, z: centerZ });
+    if (storedBrep) {
+      const x = shape.x + worldShift.x;
+      const z = shape.z + worldShift.z;
+      const elevation = (shape.elevation ?? 0) + worldShift.y;
+      return {
+        ok: true,
+        shape: {
+          ...shape,
+          x, z, elevation,
+          width, depth, height,
+          size: Math.max(width, depth),
+          cadBrep: kernel.toBREP(normalizedValidation.solid),
+          cadBrepFrame: { x, z, elevation, width, depth, height },
+          cadPrimitiveFrame: undefined,
+        },
+      };
+    }
+    const mesh = shape.importedMesh!;
+    return {
+      ok: true,
+      shape: {
+        ...shape,
+        x: shape.x + worldShift.x,
+        z: shape.z + worldShift.z,
+        elevation: (shape.elevation ?? 0) + worldShift.y,
+        width, depth, height,
+        size: Math.max(width, depth),
+        importedMesh: {
+          ...mesh,
+          sourceFormat: mesh.sourceFormat ?? "step",
+          positions,
+          normals,
+          baseWidth: width,
+          baseDepth: depth,
+          baseHeight: height,
+          triangleCount: resultMesh.triangleCount,
+          partTriangleCounts: undefined,
+          storageResourceId: undefined,
+          assetId: undefined,
+          brepStep: kernel.exportStep(normalizedValidation.solid),
+        },
+      },
+    };
   } catch (error) {
     if (isKernelMemoryFault(error)) dropOcctKernel();
     throw error;

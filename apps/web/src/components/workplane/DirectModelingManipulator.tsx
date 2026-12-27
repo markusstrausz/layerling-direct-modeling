@@ -17,6 +17,7 @@ export function DirectModelingManipulator({
   onPreview,
   onOperationChange,
   onAnglePreview,
+  onExtendPreview,
   onApply,
   onCancel,
   onChamfer,
@@ -27,11 +28,12 @@ export function DirectModelingManipulator({
   error: string | null;
   previewDistance: number;
   hasPreview: boolean;
-  operation: "move" | "rotate";
+  operation: "move" | "rotate" | "extend";
   previewAngle: number;
   onPreview: (distance: number) => void;
-  onOperationChange: (operation: "move" | "rotate") => void;
+  onOperationChange: (operation: "move" | "rotate" | "extend") => void;
   onAnglePreview: (angle: number) => void;
+  onExtendPreview: (distance: number) => void;
   onApply: () => void;
   onCancel: () => void;
   onChamfer: () => void;
@@ -51,6 +53,11 @@ export function DirectModelingManipulator({
     setAngle(value);
     const parsed = Number(value);
     if (Number.isFinite(parsed)) onAnglePreview(parsed);
+  };
+  const setDistanceAndExtend = (value: string) => {
+    setDistance(value);
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) onExtendPreview(parsed);
   };
 
   const edgeActions = (
@@ -75,6 +82,7 @@ export function DirectModelingManipulator({
       <div className="direct-modeling-operation-switch">
         <button type="button" className={operation === "move" ? "active" : ""} onClick={() => onOperationChange("move")}>Move</button>
         <button type="button" className={operation === "rotate" ? "active" : ""} onClick={() => onOperationChange("rotate")}>Rotate face</button>
+        <button type="button" className={operation === "extend" ? "active" : ""} onClick={() => onOperationChange("extend")}>Extend face</button>
       </div>
       {operation === "rotate" ? (
         <>
@@ -97,6 +105,27 @@ export function DirectModelingManipulator({
             step="0.1"
             value={Number.isFinite(Number(angle)) ? Number(angle) : 0}
             onChange={(event) => setAngleValue(event.currentTarget.value)}
+          />
+        </>
+      ) : operation === "extend" ? (
+        <>
+          <label>
+            Extend along face normal (mm)
+            <input
+              type="number"
+              step="0.1"
+              value={distance}
+              onChange={(event) => setDistanceAndExtend(event.currentTarget.value)}
+            />
+          </label>
+          <input
+            aria-label="Extend face preview"
+            type="range"
+            min="-50"
+            max="50"
+            step="0.1"
+            value={Number.isFinite(Number(distance)) ? Number(distance) : 0}
+            onChange={(event) => setDistanceAndExtend(event.currentTarget.value)}
           />
         </>
       ) : (

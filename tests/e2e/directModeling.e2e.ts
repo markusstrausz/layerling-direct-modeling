@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import type { WorkplaneShape } from "@/types/layerling";
 import { movePlanarBoxFace } from "@/lib/directModeling";
-import { moveImportedPlanarFace, rotateImportedPlanarFace } from "@/lib/geometryOperationService";
+import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace } from "@/lib/geometryOperationService";
 import { DEFAULT_SNAP_GRID, DEFAULT_WORKPLANE_WORKSPACE } from "@/lib/workplaneSettings";
 import { editorHistoryEntry, historyStateAt } from "@/lib/editorHistory";
 import { exportLylProject, importLylProject } from "@/lib/lylProject";
@@ -221,6 +221,26 @@ describe("direct modeling acceptance box", () => {
     expect(kernel.getVolume(reimportedSolids[0])).toBeGreaterThan(240000);
   });
 
+  it("extends a STEP-backed planar face and keeps a valid solid", async () => {
+    const source = await exportShapesToStep([box]);
+    const imported = await importedShapeFromStep("Extended acceptance box.step", await source.blob.arrayBuffer());
+    const extended = await extendImportedPlanarFace(imported, {
+      shapeId: imported.id,
+      axis: "x",
+      side: 1,
+      pointLocal: [50, 20, 0],
+      normalLocal: [1, 0, 0],
+    }, 10);
+    expect(extended.ok).toBe(true);
+    if (!extended.ok) return;
+    expect(extended.shape.width).toBeGreaterThanOrEqual(110);
+    expect(extended.shape.importedMesh?.brepStep).toBeTruthy();
+    const readBack = kernel.importStep(extended.shape.importedMesh!.brepStep!);
+    const solids = kernel.isSolid(readBack) ? [readBack] : kernel.getSubShapes(readBack, "solid");
+    expect(solids).toHaveLength(1);
+    expect(kernel.isValid(solids[0])).toBe(true);
+  });
+
   it("moves a whole rotated STEP body and moves it again from stored B-Rep", async () => {
     const source = await exportShapesToStep([box]);
     const imported = await importedShapeFromStep("Rotated acceptance box.step", await source.blob.arrayBuffer());
@@ -268,6 +288,13 @@ describe("direct modeling acceptance box", () => {
       pointLocal: [55, 20, 0],
       normalLocal: [1, 0, 0],
     }, -5);
-    expect(repeatedRotation.ok).toBe(false);
+    expect(repeatedRotation.ok).toBe(true);
+    if (!repeatedRotation.ok) return;
+    expect(repeatedRotation.shape.cadBrep).toBeTruthy();
+    const repeatedSolid = kernel.fromBREP(repeatedRotation.shape.cadBrep!);
+    const repeatedSolids = kernel.isSolid(repeatedSolid) ? [repeatedSolid] : kernel.getSubShapes(repeatedSolid, "solid");
+    expect(repeatedSolids).toHaveLength(1);
+    expect(kernel.isValid(repeatedSolids[0])).toBe(true);
+    expect(kernel.getVolume(repeatedSolids[0])).toBeGreaterThan(0);
   });
 });
