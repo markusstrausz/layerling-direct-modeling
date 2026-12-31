@@ -26,24 +26,20 @@
 
 ## Layerling Direct Modeling Fork
 
-This repository is an independent, AGPL-3.0-only fork that adds a Direct Modeling mode to Layerling.
+This repository is an independent, AGPL-3.0-only fork that adds a Direct Modeling mode to Layerling. The hosted layerling.com service and upstream installation commands below do not install this fork.
 
-Direct Modeling provides:
+Direct Modeling complements the classic mode: select a supported face, preview a change by dragging or entering a value, then apply it or cancel with Esc. It operates on CAD geometry rather than only deforming the displayed mesh.
 
-- face and edge selection;
-- Move Face for planar STEP-backed and stored B-Rep bodies;
-- analytical planar-face rotation for supported box solids;
-- numerical move and angle input;
-- repeated Move Face and repeated face rotation on supported current B-Reps;
-- face extension through OCCT `stretchFace`;
-- direct reuse of the existing Chamfer and Fillet tools;
-- interactive previews with Apply and ESC cancellation;
-- reuse of the existing Chamfer and Fillet tools;
-- integration with the existing history, `.lyl` save/load, and STEP export paths.
+- Move, rotate and extend supported faces, with numerical input and previews.
+- Edit certain recognized STEP box features: chamfer width, fillet radius, through-hole diameter and rectangular blind-pocket depth.
+- Create a sketch from a face and cut through a supported body.
+- Use the existing history, `.lyl` save/load and STEP export paths.
 
-The implementation deliberately separates supported operations from unsupported or unsafe topology changes. Unsupported geometries are rejected instead of being replaced by mesh deformation or a guessed CAD result.
+**Status: partial, not feature parity with commercial direct modelers.** Feature editing is limited to tested shapes and combinations; arbitrary imported topology and general B-Rep edge movement are not supported. Unsupported or unsafe operations are rejected rather than approximated as mesh edits.
 
-For the current implementation status and limits, see:
+**[Ausführliche Vorstellung und bebilderte Anleitung zur Direktmodellierung (Deutsch)](docs/DIREKTMODELLIERUNG_ANLEITUNG.md)** · [Roadmap](docs/DIRECT_MODELING_ROADMAP.md) · [Test matrix](docs/DIRECT_MODELING_TEST_MATRIX.md)
+
+Further technical details:
 
 - [Analytic Direct Face Rotation](docs/DIRECT_FACE_ROTATION_BREP.md)
 - [Direct Modeling Phase 3 Analysis](docs/DIRECT_MODELING_PHASE3_ANALYSIS.md)

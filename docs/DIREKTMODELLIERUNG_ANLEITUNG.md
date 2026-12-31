@@ -5,6 +5,31 @@ Sie bearbeitet unterstützte CAD-Körper mit dem vorhandenen Geometriekernel,
 nicht nur deren Bildschirmdarstellung. Nicht jede Geometrie und nicht jede
 Operation wird unterstützt; beachte die [Einschränkungen](#einschränkungen).
 
+## Überblick und Entwicklungsstand
+
+Neben dem **klassischen Modus** gibt es die **Direktmodellierung**. Hier
+wählst du eine geeignete Fläche oder ein erkanntes Merkmal und veränderst
+es, ohne ausschließlich die ursprünglichen Formparameter zu bearbeiten.
+Eine Vorschau zeigt die beabsichtigte Änderung; erst **Anwenden** übernimmt
+sie. `Esc` oder **Abbrechen** verwirft die Vorschau. Der Moduswechsel selbst
+verändert keine Geometrie.
+
+| Funktion | Aktueller Umfang |
+| --- | --- |
+| Fläche verschieben | Unterstützte ebene Flächen entlang ihrer Normalen ziehen oder einen Abstand eingeben |
+| Fläche drehen oder erweitern | Vorschau und numerische Eingabe für begrenzte Geometrien |
+| Fase oder Verrundung ändern | Bei bestimmten erkannten STEP-Quadern die Breite beziehungsweise den Radius ändern; Ziehen ist für die unterstützte Verrundung möglich |
+| Bohrung oder Tasche ändern | Bei bestimmten erkannten STEP-Quadern den Durchmesser einer Durchgangsbohrung oder die Tiefe einer rechteckigen Blindtasche ändern; Ziehen ist für die unterstützte Bohrung möglich |
+| Fläche skizzieren | Auf einer geeigneten Fläche skizzieren und einen unterstützten Ausgangskörper durchschneiden |
+| Merkmale untersuchen | Unterstützte Quadermerkmale und ihre Maße anzeigen, ohne sie zu verändern |
+| Verlauf und Dateien | Bestätigte Änderungen rückgängig machen oder wiederholen, `.lyl` speichern und STEP exportieren |
+
+Die Bearbeitung bestehender Merkmale ist auf getestete Fälle und bestimmte
+unabhängige Kombinationen beschränkt. Allgemeine B-Rep-Kantenbewegung und
+beliebige importierte Topologie sind nicht implementiert. Die Zielrichtung
+ist von Werkzeugen wie DesignSpark Mechanical und SpaceClaim inspiriert;
+deren Funktionsumfang wird nicht beansprucht.
+
 ## Programm starten
 
 Im Projektordner PowerShell öffnen. Node.js ab Version 22.18 wird benötigt.
@@ -113,6 +138,14 @@ Für einzeln erkannte Fasen und rechteckige Blindtaschen stehen unter
 entsprechenden Voraussetzungen ebenfalls numerische Eingaben zur Verfügung;
 das beschriebene Ziehen gilt für Verrundungen und Durchgangsbohrungen.
 
+### Merkmale nur untersuchen
+
+Die Aktion **Quadermerkmale untersuchen (nur lesen)** zeigt bei unterstützten
+STEP-Körpern erkannte Merkmale, deren Maße und Topologieangaben. Sie ändert
+den Körper nicht und schaltet nicht automatisch die Bearbeitung aller
+gefundenen Merkmale frei. Beispielsweise wurden bestimmte Körper mit zwei
+unabhängigen Taschen nur lesend erkannt.
+
 ## 5. Rückgängig, speichern und STEP exportieren
 
 - **Rückgängig** und **Wiederholen** im Verlauf setzen bestätigte
@@ -155,3 +188,36 @@ Weitere Einzelheiten zu Speicherort und Export stehen in
 
 Eine genauere Übersicht über unterstützte Fälle und den tatsächlichen
 Teststand steht in [DIRECT_MODELING_FEATURE_STATUS.md](DIRECT_MODELING_FEATURE_STATUS.md).
+
+## Geometrie und Sicherheit
+
+Die unterstützten Operationen verwenden den vorhandenen Geometriekernel und
+ändern CAD-Geometrie statt nur die angezeigte Dreiecksoberfläche. Für die
+begrenzte STEP-Merkmalsbearbeitung werden geeignete Merkmale untersucht und
+rekonstruiert. Dabei kommen unter anderem geometrische Vergleiche und
+Prüfungen auf einen gültigen einzelnen Volumenkörper zum Einsatz.
+
+Nicht unterstützte oder ungültige Ergebnisse werden abgelehnt. Diese
+Prüfungen belegen die jeweils implementierten und getesteten Fälle, nicht
+die sichere Bearbeitung beliebiger B-Rep-Topologie.
+
+## Nachgewiesene Tests und nächste Schritte
+
+Der Quader aus dem Beispiel wurde im Browser mit numerischer Vorschau,
+Anwenden, Undo/Redo, Wechsel zu Klassisch und Wiederöffnen geprüft. Der
+heruntergeladene STEP-Körper wurde mit OCCT als gültiger einzelner Körper mit
+**120 × 60 × 40 mm** und **288.000 mm³** geprüft und mit einem unabhängig
+erzeugten Referenzkörper verglichen.
+
+Auf einer kopierten Quelle bestanden alle 16 OCCT-/Service-Testshards mit
+**5.495 Tests**. Für alle 16 Unit-Shards liegen bestandene Ergebnisse vor:
+**21.401 bestanden und 99 übersprungen**; drei Shards bestanden erst nach
+Wiederholung. Der normale Produktionsbuild bestand außerhalb von OneDrive;
+der Fehler im ursprünglichen OneDrive-Buildpfad blieb ungeklärt.
+
+M1.4 (Merkmalserkennung) und M1.5 (unabhängige Bearbeitung mehrerer Merkmale)
+sind weiterhin **PARTIAL**. Der weitere Ausbau betrifft unter anderem
+zusätzliche Topologieklassen, Merkmalskombinationen, STEP-Bearbeitung und
+interaktive Manipulatoren. Die [Testmatrix](DIRECT_MODELING_TEST_MATRIX.md)
+enthält die genauen Nachweise und Grenzen; die
+[Roadmap](DIRECT_MODELING_ROADMAP.md) beschreibt die offenen Meilensteine.

@@ -32,7 +32,18 @@
 
 <p align="center"><a href="https://layerling.com/anleitung/index.html"><strong>Anleitung</strong></a>, Schritt für Schritt und mit Bildern</p>
 
-**Diese Projektversion:** [Bebilderte Anleitung zur Direktmodellierung](docs/DIREKTMODELLIERUNG_ANLEITUNG.md).
+## Direktmodellierung in diesem Fork
+
+Neben dem klassischen Modus bietet diese Projektversion eine **Direktmodellierung**: Eine unterstützte Fläche auswählen, eine Änderung ziehen oder numerisch eingeben, die Vorschau prüfen und anschließend anwenden oder mit Esc verwerfen. Die Bearbeitung verändert CAD-Geometrie, nicht nur das angezeigte Netz.
+
+- Unterstützte Flächen verschieben, drehen oder erweitern.
+- Bei bestimmten STEP-Quadern Fasenbreite, Verrundungsradius, Bohrungsdurchmesser oder Taschentiefe ändern.
+- Eine Skizze aus einer Fläche erstellen und einen unterstützten Körper durchschneiden.
+- Verlauf, `.lyl`-Speicherung und STEP-Export weiterverwenden.
+
+**Entwicklungsstand: teilweise unterstützt.** Die Bearbeitung beliebiger STEP-Topologie und allgemeine freie B-Rep-Kantenbewegungen sind noch nicht verfügbar; unsichere oder nicht unterstützte Fälle werden abgelehnt. Die gehostete Version auf layerling.com und die unten stehenden Installationsbefehle für das Ursprungsprojekt installieren nicht diesen Fork.
+
+**[Direktmodellierung ausführlich und mit Bildern vorstellen](docs/DIREKTMODELLIERUNG_ANLEITUNG.md)** · [Roadmap](docs/DIRECT_MODELING_ROADMAP.md) · [Testmatrix](docs/DIRECT_MODELING_TEST_MATRIX.md)
 
 ## Für wen das gedacht ist
 
