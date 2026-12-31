@@ -28,10 +28,11 @@ import type { AppThemePreference, ResolvedAppTheme } from "@/lib/appTheme";
 import { detailFlags, detailItems, detailSnapshot, isDetailLevel, isOwnDetail, setDetail, setDetailLevel, type DetailItem } from "@/lib/detailLevel";
 import { defaultCutOutHost } from "@/lib/cutOutHost";
 import { cutOutBodyLabels } from "@/lib/cutOutLabels";
+import { faceSketchThroughPlacement } from "@/lib/faceSketchThroughPlacement";
 import { ADAPTER_DEFAULTS, adapterOptionsRefusal, adapterSideOfFace, adapterTargets, normalizeAdapterOptions, type AdapterOptions, type AdapterSide } from "@/lib/adapterOptions";
 import { getLanguage, numberLocale, shownNumber, t, tPlural, type MessageKey } from "@/lib/i18n";
 import { useModelingModeManager } from "@/lib/modelingModeManager";
-import { movePlanarBoxFace, type DirectFaceSelection } from "@/lib/directModeling";
+import { movePlanarBoxFace, type DirectFaceSelection, type DirectFeatureCylinder } from "@/lib/directModeling";
 import { guideHref } from "@/lib/guideLinks";
 import { largeMeshWarningTriangles, largestMeshToSimplify } from "@/lib/largeMeshes";
 import { exactOfferFitsOffThread, exactResultIsLighter, inExactOfferRange } from "@/lib/makeExactOffer";
@@ -470,7 +471,7 @@ import { meshComponentShape, SEPARATE_PARTS_VERTEX_TOLERANCE } from "@/lib/separ
 import { meshFaceComponents as meshFaceComponentsOnGrid, meshPartCount, meshPartCountOfPositions, withCavitiesJoined } from "@/lib/meshPartCount";
 import { weldOnGrid } from "@/lib/gridWeld";
 import { carryPreservedShapeMetadata } from "@/lib/shapeMetadataCarry";
-import { callOffGeometryTask, meshHollowPositionsOffThread, meshOffsetPositionsOffThread, sectionShellPositionsOffThread, openWallPositionsOffThread, overhangFiguresOffThread, releaseIdleGeometryWorker, splitBoltOffThread, splitShapesByColorsOffThread, moveImportedPlanarFaceOffThread, rotateImportedPlanarFaceOffThread, extendImportedPlanarFaceOffThread } from "@/lib/geometryWorker";
+import { callOffGeometryTask, faceSketchThroughCutOffThread, meshHollowPositionsOffThread, meshOffsetPositionsOffThread, sectionShellPositionsOffThread, openWallPositionsOffThread, overhangFiguresOffThread, releaseIdleGeometryWorker, splitBoltOffThread, splitShapesByColorsOffThread, moveImportedPlanarFaceOffThread, rotateImportedPlanarFaceOffThread, extendImportedPlanarFaceOffThread, resizeImportedBoxChamferOffThread, resizeImportedBoxFilletOffThread, resizeImportedBoxHoleOffThread, resizeImportedBoxPocketOffThread } from "@/lib/geometryWorker";
 import { colorSplitRefusalText, colorSplitSource, fitColorPieces } from "@/lib/colorSplitShapes";
 import { COLOR_SPLIT_DEPTH_MAX } from "@/lib/colorSplit";
 import { DEFAULT_SHELL_OPEN_WALL, SHELL_OPEN_WALL_MAX_CELLS, normalizeShellOpenWall, type ShellOpenWall } from "@/lib/shellOpenWall";
@@ -3907,16 +3908,88 @@ export function LayerlingEditor({
   const [directError, setDirectError] = useState<string | null>(null);
   const [directPreviewBusy, setDirectPreviewBusy] = useState(false);
   const [directDistance, setDirectDistance] = useState(0);
-  const [directOperation, setDirectOperation] = useState<"move" | "rotate" | "extend">("move");
+  const [directOperation, setDirectOperation] = useState<"move" | "rotate" | "extend" | "chamfer" | "fillet" | "hole" | "pocket">("move");
+  const [directFeature, setDirectFeature] = useState<"chamfer" | "fillet" | "hole" | "pocket" | "none" | null>(null);
+  const [directFeatureCylinder, setDirectFeatureCylinder] = useState<DirectFeatureCylinder | null>(null);
+  const [directFeatureSize, setDirectFeatureSize] = useState<number | null>(null);
   const [directAngle, setDirectAngle] = useState(0);
   const [directResetVersion, setDirectResetVersion] = useState(0);
   const [directDragCancelVersion, setDirectDragCancelVersion] = useState(0);
   const directPreviewRequestRef = useRef(0);
   const directPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const directPreviewRunningRef = useRef(false);
-  const directPreviewLatestRef = useRef<{ request: number; shape: WorkplaneShape; face: DirectFaceSelection; distance: number } | null>(null);
+  const directPreviewLatestRef = useRef<{ request: number; shape: WorkplaneShape; face: DirectFaceSelection; distance: number; operation: "move" | "rotate" | "extend" | "chamfer" | "fillet" | "hole" | "pocket" } | null>(null);
+  const directPreviewSourceRef = useRef<WorkplaneShape | null>(null);
+  const runDirectPreview = useCallback((job: NonNullable<typeof directPreviewLatestRef.current>) => {
+    if (job.operation === "move") return moveImportedPlanarFaceOffThread(job.shape, job.face, job.distance);
+    if (job.operation === "rotate") return rotateImportedPlanarFaceOffThread(job.shape, job.face, job.distance);
+    if (job.operation === "chamfer") return resizeImportedBoxChamferOffThread(job.shape, job.face, job.distance);
+    if (job.operation === "fillet") return resizeImportedBoxFilletOffThread(job.shape, job.face, job.distance);
+    if (job.operation === "hole") return resizeImportedBoxHoleOffThread(job.shape, job.face, job.distance);
+    if (job.operation === "pocket") return resizeImportedBoxPocketOffThread(job.shape, job.face, job.distance);
+    return extendImportedPlanarFaceOffThread(job.shape, job.face, job.distance);
+  }, []);
   useEffect(() => {
-    if (!directPreview && !directPreviewBusy) return;
+    setDirectFeature(null);
+    setDirectFeatureCylinder(null);
+    setDirectFeatureSize(null);
+    if (!modelingMode.isDirect || !directFace) return;
+    const shape = shapes.find((candidate) => candidate.id === directFace.shapeId);
+    if (!shape?.importedMesh?.brepStep) {
+      setDirectFeature("none");
+      return;
+    }
+    let active = true;
+    const probe = Math.min(shape.width, shape.depth, shape.height) / 50;
+    void resizeImportedBoxChamferOffThread(shape, directFace, probe).then(async (result) => {
+      if (!active) return;
+      let feature: "chamfer" | "fillet" | "hole" | "pocket" | "none" = result.ok ? "chamfer" : "none";
+      let size = result.ok ? result.sourceFeatureSize : undefined;
+      if (result.ok && (size === undefined || !Number.isFinite(size) || size <= 0)) throw new Error("Missing source chamfer size.");
+      let cylinder: DirectFeatureCylinder | undefined;
+      if (feature === "none") {
+        const hole = await resizeImportedBoxHoleOffThread(shape, directFace, probe);
+        if (!active) return;
+        if (hole.ok && hole.sourceCylinder) {
+          feature = "hole";
+          cylinder = hole.sourceCylinder;
+        }
+      }
+      if (feature === "none") {
+        const fillet = await resizeImportedBoxFilletOffThread(shape, directFace, probe);
+        if (!active) return;
+        if (fillet.ok && fillet.sourceCylinder) {
+          feature = "fillet";
+          cylinder = fillet.sourceCylinder;
+        }
+      }
+      if (feature === "none") {
+        const pocket = await resizeImportedBoxPocketOffThread(shape, directFace, probe);
+        if (!active) return;
+        if (pocket.ok) {
+          size = pocket.sourceFeatureSize;
+          if (size === undefined || !Number.isFinite(size) || size <= 0) throw new Error("Missing source pocket depth.");
+          feature = "pocket";
+        }
+      }
+      if (active) {
+        setDirectFeature(feature);
+        setDirectFeatureCylinder(cylinder ?? null);
+        const sourceSize = cylinder?.radius ?? (size === undefined ? undefined : Number(size.toPrecision(10)));
+        setDirectFeatureSize(sourceSize ?? null);
+        if (sourceSize !== undefined) setDirectDistance(sourceSize);
+        if (feature !== "none") setDirectOperation(feature);
+      }
+    }).catch(() => {
+      if (active) {
+        setDirectFeature("none");
+        setDirectError(t("directModeling.operationRefused"));
+      }
+    });
+    return () => { active = false; };
+  }, [directFace, shapes, modelingMode.isDirect]);
+  useEffect(() => {
+    if (!directPreview && !directPreviewBusy && !directError) return;
     const cancelPreview = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -3929,13 +4002,13 @@ export function LayerlingEditor({
       setDirectPreview(null);
       setDirectError(null);
       setDirectPreviewBusy(false);
-      setDirectDistance(0);
+      setDirectDistance(directOperation === directFeature ? directFeatureSize ?? 0 : 0);
       setDirectResetVersion((version) => version + 1);
       setDirectDragCancelVersion((version) => version + 1);
     };
     window.addEventListener("keydown", cancelPreview, true);
     return () => window.removeEventListener("keydown", cancelPreview, true);
-  }, [directPreview, directPreviewBusy]);
+  }, [directPreview, directPreviewBusy, directError, directFeature, directFeatureSize, directOperation]);
   const [clipboard, setClipboard] = useState<WorkplaneShape[]>([]);
   const clipboardRef = useRef(clipboard);
   clipboardRef.current = clipboard;
@@ -4752,6 +4825,8 @@ export function LayerlingEditor({
   const [activeSketchWorkplane, setActiveSketchWorkplane] = useState<PlacementWorkplane>(
     () => normalizePlacementWorkplane(initialPlacementWorkplane, initialPlacementElevation),
   );
+  const activeSketchWorkplaneRef = useRef(activeSketchWorkplane);
+  activeSketchWorkplaneRef.current = activeSketchWorkplane;
   const [sketchOperation, setSketchOperation] = useState<SketchOperation>("extrude");
   const [sketchRevolveSettings, setSketchRevolveSettings] = useState<SketchRevolveSettings>(() => ({ ...DEFAULT_SKETCH_REVOLVE_SETTINGS }));
   const [sketchRevolvePreview, setSketchRevolvePreview] = useState<SketchRevolveMesh | null>(null);
@@ -7797,6 +7872,7 @@ export function LayerlingEditor({
   // Counts the sketches opened and left, so work started in one (a body being built, a picture being read) does not land
   // in the next: cancelled while its body was built, the first sketch closed the second, whose lines were gone (GP34).
   const sketchSessionRef = useRef(0);
+  const faceSketchTargetRef = useRef<{ id: string; fingerprint: string; workplane: string } | null>(null);
   /**
    * The edited body's own kind and workplane, once its sketch was switched to another kind of body (#655):
    * finishing then makes a new body of that kind in the old one's place, and switching back edits it as before.
@@ -7863,6 +7939,7 @@ export function LayerlingEditor({
       }),
     };
     sketchSessionRef.current += 1;
+    faceSketchTargetRef.current = null;
     sketchFinishBusyRef.current = false;
     sketchEditTurnRef.current = turn ?? null;
     const initial = cloneSketchProfile(turn ? turnedSketchProfile(own, turn, "toPlate") : own);
@@ -7873,6 +7950,19 @@ export function LayerlingEditor({
     splitAbortRef.current?.abort();
     setSplitSession(null);
     invalidateCadModifierSession();
+    directPreviewRequestRef.current += 1;
+    directPreviewLatestRef.current = null;
+    if (directPreviewTimerRef.current) clearTimeout(directPreviewTimerRef.current);
+    directPreviewTimerRef.current = null;
+    setDirectPreviewBusy(false);
+    setDirectFace(null);
+    setDirectFeature(null);
+    setDirectFeatureCylinder(null);
+    setDirectPreview(null);
+    setDirectError(null);
+    setDirectDistance(0);
+    setDirectOperation("move");
+    setDirectAngle(0);
     setCruiseAsset(null);
     setCarryIds(null);
     pasteKeyPendingRef.current = 0;
@@ -8084,6 +8174,7 @@ export function LayerlingEditor({
 
   const cancelSketch = useCallback(() => {
     sketchSessionRef.current += 1;
+    faceSketchTargetRef.current = null;
     setSketchActive(false);
     setNoteMode(false);
     sketchEditAnchorRef.current = null;
@@ -8169,6 +8260,7 @@ export function LayerlingEditor({
         profile: sketchProfile,
         workplane: activeSketchWorkplane,
         editingId: editingSketchShapeId,
+        faceSketchTarget: faceSketchTargetRef.current,
         revolve: sketchRevolveSettings,
         turn: sketchEditTurnRef.current,
         anchor: sketchEditAnchorRef.current,
@@ -8231,6 +8323,10 @@ export function LayerlingEditor({
     );
     sketchEditTurnRef.current = draft.turn;
     sketchEditAnchorRef.current = draft.anchor;
+    if (draft.faceSketchTarget && typeof draft.faceSketchTarget.id === "string"
+      && typeof draft.faceSketchTarget.fingerprint === "string" && typeof draft.faceSketchTarget.workplane === "string") {
+      faceSketchTargetRef.current = draft.faceSketchTarget;
+    }
     // A body's sketch switched to another kind stays switched (Antigravity, 04.12.2026): without it a flat body
     // switched into a revolve was turned back on Finish and tilted. Drafts from before tell it by the body's own kind.
     const editedBody = draft.editingId ? shapes.find((shape) => shape.id === draft.editingId) : undefined;
@@ -9480,6 +9576,61 @@ export function LayerlingEditor({
     sketchOperationSwitchRef.current = null;
     setToolbarMode("geometry");
   }, [activeSketchWorkplane, cancelSketch, commitShapes, editingSketchShapeId, ontoActivePlate, shapes, sketchOfText, sketchOperation, sketchProfile, sketchRevolveSettings]);
+
+  const finishFaceSketchThroughCut = useCallback(async () => {
+    const source = faceSketchTargetRef.current;
+    if (!source || sketchFinishBusyRef.current || sketchOperation !== "extrude") return;
+    const target = shapesRef.current.find((shape) => shape.id === source.id);
+    if (!target || projectShapesFingerprint([target]) !== source.fingerprint
+      || placementWorkplaneFingerprint(activeSketchWorkplane) !== source.workplane) {
+      setNotice(t("status.faceSketchChanged"), true);
+      return;
+    }
+    if (bodyLocked(target) || target.hole || target.groupedShapes?.length
+      || (target.kind !== "box" && !target.importedMesh?.brepStep && !target.cadBrep)) {
+      setNotice(t("status.faceSketchCutUnsupported"), true);
+      return;
+    }
+    if (sketchProfile.notes?.length || sketchProfile.images?.length) {
+      setNotice(t("status.faceSketchCutNotes"), true);
+      return;
+    }
+    const problems = sketchFinishProblems(sketchProfile);
+    if (!sketchProfile.segments.length || problems.ambiguous.length || problems.leftOut > 0) {
+      setNotice(t("status.closeProfile"), true);
+      return;
+    }
+    const session = sketchSessionRef.current;
+    const project = projectInfoRef.current.projectId;
+    const builtFrom: SketchInput = { profile: sketchProfile, operation: sketchOperation, revolve: sketchRevolveSettings };
+    sketchFinishBusyRef.current = true;
+    setNotice(t("status.buildingSketch"), true);
+    try {
+      const { worldAabb } = await import("@/lib/stepExport");
+      const { height, workplane } = faceSketchThroughPlacement(activeSketchWorkplane, worldAabb(target));
+      const extrusion = await cadShapeFromSketchProfile(sketchProfile, height);
+      if (!extrusion?.cadBrep) throw new Error(t("status.faceSketchCutUnsupported"));
+      const cutter = placeSketchShape(extrusion, workplane);
+      const result = await faceSketchThroughCutOffThread(target, cutter, geometryAbortRef.current?.signal);
+      if (!sketchActiveRef.current || sketchSessionRef.current !== session || projectInfoRef.current.projectId !== project) return;
+      const current = shapesRef.current.find((shape) => shape.id === source.id);
+      if (!current || bodyLocked(current) || projectShapesFingerprint([current]) !== source.fingerprint
+        || !sameSketchInput(builtFrom, sketchInputRef.current)
+        || placementWorkplaneFingerprint(activeSketchWorkplaneRef.current) !== source.workplane) {
+        setNotice(t("status.faceSketchChanged"), true);
+        return;
+      }
+      if (!commitShapes(shapesRef.current.map((shape) => shape.id === source.id ? result : shape), source.id, t("status.faceSketchCutDone"))) return;
+      cancelSketch();
+      setNotice(t("status.faceSketchCutDone"));
+    } catch (error) {
+      if (sketchSessionRef.current === session && projectInfoRef.current.projectId === project) {
+        setNotice(error instanceof Error ? localizedError(error.message) : t("status.faceSketchCutUnsupported"), true);
+      }
+    } finally {
+      if (sketchSessionRef.current === session) sketchFinishBusyRef.current = false;
+    }
+  }, [activeSketchWorkplane, cancelSketch, commitShapes, sketchOperation, sketchProfile, sketchRevolveSettings]);
 
   /** What this design has beside its scene right now, as a save packs it. */
   const designSidesNow = () => {
@@ -24004,10 +24155,15 @@ export function LayerlingEditor({
       return;
     }
     const sourceProjectId = projectInfoRef.current.projectId;
+    const sourceFingerprint = projectShapesFingerprint(shapesRef.current);
     setNotice(t("status.buildingSectionSketch"), true);
     try {
       const made = await faceSketchAt(workplane, shapeId, point);
       if (projectInfoRef.current.projectId !== sourceProjectId) return;
+      if (projectShapesFingerprint(shapesRef.current) !== sourceFingerprint) {
+        setNotice(t("status.faceSketchChanged"), true);
+        return;
+      }
       // The History view or another sketch may have been opened while the sketch was worked out (Antigravity round 26).
       if (historyViewStateRef.current) {
         setNotice(t("status.historyViewBlocksEdits"));
@@ -24018,6 +24174,8 @@ export function LayerlingEditor({
         return;
       }
       beginSketch("extrude", made.profile, null, undefined, made.workplane);
+      const target = shapeId ? shapesRef.current.find((shape) => shape.id === shapeId) : undefined;
+      if (target) faceSketchTargetRef.current = { id: target.id, fingerprint: projectShapesFingerprint([target]), workplane: placementWorkplaneFingerprint(made.workplane) };
       const parts = [t("status.faceSketchStarted", { count: made.outlines })];
       if (made.openLeftOut > 0) parts.push(t("status.sectionSketchOpen", { count: made.openLeftOut }));
       setNotice(parts.join(" "), made.openLeftOut > 0);
@@ -32716,12 +32874,19 @@ export function LayerlingEditor({
       closeConflictingTools("direct");
       setTopPanel(null);
     }
+    if (faceSketchPick) {
+      setFaceSketchPick(false);
+      setWorkplaneMode(false);
+      setNotice(t("status.faceSketchCancelled"));
+    }
     directPreviewRequestRef.current += 1;
     directPreviewLatestRef.current = null;
     if (directPreviewTimerRef.current) clearTimeout(directPreviewTimerRef.current);
     directPreviewTimerRef.current = null;
     setDirectPreviewBusy(false);
     modelingMode.switchMode(mode);
+    setDirectFeature(null);
+    setDirectFeatureCylinder(null);
     setDirectFace(null);
     setDirectPreview(null);
     setDirectError(null);
@@ -32737,6 +32902,8 @@ export function LayerlingEditor({
     directPreviewTimerRef.current = null;
     setDirectPreviewBusy(false);
     setDirectFace(face);
+    setDirectFeature(null);
+    setDirectFeatureCylinder(null);
     setDirectPreview(null);
     setDirectError(null);
     setDirectDistance(0);
@@ -32745,6 +32912,11 @@ export function LayerlingEditor({
     setDirectResetVersion((version) => version + 1);
     if (face) selectShape(face.shapeId);
   }, [selectShape]);
+
+  const toggleDirectFaceSketchTool = useCallback(() => {
+    if (modelingMode.isDirect && !faceSketchPick && !sketchActive) pickDirectFace(null);
+    activateFaceSketchTool();
+  }, [activateFaceSketchTool, faceSketchPick, modelingMode.isDirect, pickDirectFace, sketchActive]);
 
   const previewDirectFaceMove = useCallback((distance: number) => {
     const request = ++directPreviewRequestRef.current;
@@ -32764,60 +32936,17 @@ export function LayerlingEditor({
       setDirectError(t("directModeling.operationRefused"));
       return;
     }
-    if (source.importedMesh?.brepStep) {
+    if (source.importedMesh?.brepStep || source.cadBrep) {
       if (!directFace.pointLocal || !directFace.normalLocal) {
         setDirectPreview(null);
         setDirectError(t("directModeling.operationRefused"));
         return;
       }
 
-      if (source.cadBrep) {
-        if (!directFace.pointLocal || !directFace.normalLocal) {
-          setDirectPreview(null);
-          setDirectError(t("directModeling.operationRefused"));
-          return;
-        }
-        setDirectPreview(null);
-        setDirectError(null);
-        setDirectPreviewBusy(true);
-        directPreviewLatestRef.current = { request, shape: source, face: directFace, distance };
-        const runLatestPreview = () => {
-          directPreviewTimerRef.current = null;
-          if (directPreviewRunningRef.current) return;
-          const job = directPreviewLatestRef.current;
-          if (!job) return;
-          directPreviewLatestRef.current = null;
-          directPreviewRunningRef.current = true;
-          void moveImportedPlanarFaceOffThread(job.shape, job.face, job.distance).then((result) => {
-            if (job.request !== directPreviewRequestRef.current) return;
-            if (!result.ok) {
-              setDirectPreview(null);
-              setDirectError(t("directModeling.operationRefused"));
-            } else {
-              setDirectPreview(result.shape);
-              setDirectError(null);
-            }
-          }).catch(() => {
-            if (job.request === directPreviewRequestRef.current) {
-              setDirectPreview(null);
-              setDirectError(t("directModeling.operationRefused"));
-            }
-          }).finally(() => {
-            directPreviewRunningRef.current = false;
-            if (directPreviewLatestRef.current) {
-              directPreviewTimerRef.current = setTimeout(runLatestPreview, 100);
-            } else if (job.request === directPreviewRequestRef.current) {
-              setDirectPreviewBusy(false);
-            }
-          });
-        };
-        directPreviewTimerRef.current = setTimeout(runLatestPreview, 150);
-        return;
-      }
       setDirectPreview(null);
       setDirectError(null);
       setDirectPreviewBusy(true);
-      directPreviewLatestRef.current = { request, shape: source, face: directFace, distance };
+      directPreviewLatestRef.current = { request, shape: source, face: directFace, distance, operation: "move" };
       const runLatestPreview = () => {
         directPreviewTimerRef.current = null;
         if (directPreviewRunningRef.current) return;
@@ -32825,12 +32954,13 @@ export function LayerlingEditor({
         if (!job) return;
         directPreviewLatestRef.current = null;
         directPreviewRunningRef.current = true;
-        void moveImportedPlanarFaceOffThread(job.shape, job.face, job.distance).then((result) => {
+        void runDirectPreview(job).then((result) => {
           if (job.request !== directPreviewRequestRef.current) return;
           if (!result.ok) {
             setDirectPreview(null);
             setDirectError(t("directModeling.operationRefused"));
           } else {
+            directPreviewSourceRef.current = job.shape;
             setDirectPreview(result.shape);
             setDirectError(null);
           }
@@ -32858,9 +32988,10 @@ export function LayerlingEditor({
       setDirectError(t("directModeling.operationRefused"));
       return;
     }
+    directPreviewSourceRef.current = source;
     setDirectPreview(result.shape);
     setDirectError(null);
-  }, [directFace, shapes]);
+  }, [directFace, shapes, runDirectPreview]);
 
   const previewDirectFaceRotation = useCallback((angle: number) => {
     const request = ++directPreviewRequestRef.current;
@@ -32883,7 +33014,7 @@ export function LayerlingEditor({
     setDirectPreview(null);
     setDirectError(null);
     setDirectPreviewBusy(true);
-    directPreviewLatestRef.current = { request, shape: source, face: directFace, distance: angle };
+    directPreviewLatestRef.current = { request, shape: source, face: directFace, distance: angle, operation: "rotate" };
     const runLatestPreview = () => {
       directPreviewTimerRef.current = null;
       if (directPreviewRunningRef.current) return;
@@ -32891,12 +33022,13 @@ export function LayerlingEditor({
       if (!job) return;
       directPreviewLatestRef.current = null;
       directPreviewRunningRef.current = true;
-      void rotateImportedPlanarFaceOffThread(job.shape, job.face, job.distance).then((result) => {
+      void runDirectPreview(job).then((result) => {
         if (job.request !== directPreviewRequestRef.current) return;
         if (!result.ok) {
           setDirectPreview(null);
           setDirectError(t("directModeling.operationRefused"));
         } else {
+          directPreviewSourceRef.current = job.shape;
           setDirectPreview(result.shape);
           setDirectError(null);
         }
@@ -32915,7 +33047,7 @@ export function LayerlingEditor({
       });
     };
     directPreviewTimerRef.current = setTimeout(runLatestPreview, 150);
-  }, [directFace, shapes]);
+  }, [directFace, shapes, runDirectPreview]);
 
   const previewDirectFaceExtension = useCallback((distance: number) => {
     const request = ++directPreviewRequestRef.current;
@@ -32924,9 +33056,16 @@ export function LayerlingEditor({
     directPreviewLatestRef.current = null;
     setDirectDistance(distance);
     setDirectPreviewBusy(false);
-    if (!directFace || distance === 0) {
+    const featureOperation = directOperation === "chamfer" || directOperation === "fillet" || directOperation === "hole" || directOperation === "pocket";
+    if (!directFace || (!featureOperation && distance === 0)
+      || (featureOperation && directFeatureSize !== null && Math.abs(distance - directFeatureSize) < 1e-8)) {
       setDirectPreview(null);
       setDirectError(null);
+      return;
+    }
+    if (featureOperation && distance <= 0) {
+      setDirectPreview(null);
+      setDirectError(t("directModeling.operationRefused"));
       return;
     }
     const source = shapes.find((shape) => shape.id === directFace.shapeId);
@@ -32938,7 +33077,7 @@ export function LayerlingEditor({
     setDirectPreview(null);
     setDirectError(null);
     setDirectPreviewBusy(true);
-    directPreviewLatestRef.current = { request, shape: source, face: directFace, distance };
+    directPreviewLatestRef.current = { request, shape: source, face: directFace, distance, operation: directOperation === "chamfer" || directOperation === "fillet" || directOperation === "hole" || directOperation === "pocket" ? directOperation : "extend" };
     const runLatestPreview = () => {
       directPreviewTimerRef.current = null;
       if (directPreviewRunningRef.current) return;
@@ -32946,12 +33085,13 @@ export function LayerlingEditor({
       if (!job) return;
       directPreviewLatestRef.current = null;
       directPreviewRunningRef.current = true;
-      void extendImportedPlanarFaceOffThread(job.shape, job.face, job.distance).then((result) => {
+      void runDirectPreview(job).then((result) => {
         if (job.request !== directPreviewRequestRef.current) return;
         if (!result.ok) {
           setDirectPreview(null);
           setDirectError(t("directModeling.operationRefused"));
         } else {
+          directPreviewSourceRef.current = job.shape;
           setDirectPreview(result.shape);
           setDirectError(null);
         }
@@ -32970,12 +33110,28 @@ export function LayerlingEditor({
       });
     };
     directPreviewTimerRef.current = setTimeout(runLatestPreview, 150);
-  }, [directFace, shapes]);
+  }, [directFace, shapes, directOperation, directFeatureSize, runDirectPreview]);
+
+  const previewDirectFeatureDrag = useCallback((distance: number) => {
+    if (!directFeatureCylinder) return;
+    if (distance === 0) {
+      previewDirectFaceExtension(directFeatureCylinder.radius);
+      return;
+    }
+    previewDirectFaceExtension(Number((directFeatureCylinder.radius - distance).toFixed(6)));
+  }, [directFeatureCylinder, previewDirectFaceExtension]);
 
   const applyDirectFaceMove = useCallback(() => {
     if (!directPreview || directPreviewBusy) return;
+    const source = directPreviewSourceRef.current;
+    const current = shapes.find((shape) => shape.id === directPreview.id);
+    if (!source || !current || projectShapesFingerprint([source]) !== projectShapesFingerprint([current])) {
+      setDirectPreview(null);
+      setDirectError(t("directModeling.operationRefused"));
+      return;
+    }
     const next = shapes.map((shape) => shape.id === directPreview.id ? directPreview : shape);
-    if (commitShapes(next, directPreview.id, t("directModeling.applied"))) {
+    if (commitShapes(next, directPreview.id, t(directOperation === "chamfer" ? "directModeling.chamferApplied" : "directModeling.applied"))) {
       directPreviewRequestRef.current += 1;
       directPreviewLatestRef.current = null;
       if (directPreviewTimerRef.current) clearTimeout(directPreviewTimerRef.current);
@@ -32986,7 +33142,7 @@ export function LayerlingEditor({
       setDirectError(null);
       setDirectDistance(0);
     }
-  }, [commitShapes, directPreview, directPreviewBusy, shapes]);
+  }, [commitShapes, directPreview, directPreviewBusy, directOperation, shapes]);
 
   /*
    * Hollow or the Lid tool opened for a box from the inspector's card (on the box, its lid or its insert) or from the other
@@ -34403,6 +34559,7 @@ export function LayerlingEditor({
         onSketchUndo={sketchUndo}
         onSketchRedo={sketchRedo}
         onSketchFinish={finishSketch}
+        onSketchThroughCut={faceSketchTargetRef.current ? finishFaceSketchThroughCut : undefined}
         onSketchCancel={cancelSketch}
         onHome={onHome ? leaveToDashboard : undefined}
         focusMode={focusMode.active}
@@ -34591,7 +34748,7 @@ export function LayerlingEditor({
         }}
         shapeCustomizations={workspaceSettings.shapeCustomizations}
       />
-      <div className="editor-modeling-mode">
+      <div className={`editor-modeling-mode${exportWindowOpen ? " editor-modeling-mode-behind-export" : ""}`}>
         <div className="editor-modeling-mode-switch" role="group" aria-label={t("directModeling.modeLabel")}>
           <button type="button" aria-pressed={!modelingMode.isDirect} className={!modelingMode.isDirect ? "active" : ""} onClick={() => switchModelingMode("classic")}>
             {t("directModeling.classic")}
@@ -34600,7 +34757,7 @@ export function LayerlingEditor({
             {t("directModeling.direct")}
           </button>
         </div>
-        {modelingMode.isDirect && !edgeModifier ? (
+        {modelingMode.isDirect && !edgeModifier && !sketchActive && !historyViewState && !presentationOn ? (
           <DirectModelingManipulator
             key={`${directFace ? `${directFace.shapeId}:${directFace.axis}:${directFace.side}` : "no-face"}:${directResetVersion}`}
             shape={directFace ? shapes.find((shape) => shape.id === directFace.shapeId) ?? null : null}
@@ -34609,21 +34766,26 @@ export function LayerlingEditor({
             previewDistance={directDistance}
             operation={directOperation}
             previewAngle={directAngle}
+            editableFeature={directFeature === "chamfer" || directFeature === "fillet" || directFeature === "hole" || directFeature === "pocket" ? directFeature : null}
+            checkingFeature={directFeature === null}
+            faceSketchPick={faceSketchPick}
             hasPreview={Boolean(directPreview) && !directPreviewBusy}
             onPreview={previewDirectFaceMove}
             onOperationChange={(operation) => {
               directPreviewRequestRef.current += 1;
+              directPreviewLatestRef.current = null;
               if (directPreviewTimerRef.current) clearTimeout(directPreviewTimerRef.current);
               directPreviewTimerRef.current = null;
               setDirectPreviewBusy(false);
               setDirectPreview(null);
               setDirectError(null);
-              setDirectDistance(0);
+              setDirectDistance(operation === directFeature ? directFeatureSize ?? 0 : 0);
               setDirectAngle(0);
               setDirectOperation(operation);
             }}
             onAnglePreview={previewDirectFaceRotation}
             onExtendPreview={previewDirectFaceExtension}
+            onEdgeTreatmentPreview={previewDirectFaceExtension}
             onApply={applyDirectFaceMove}
             onCancel={() => {
               directPreviewRequestRef.current += 1;
@@ -34633,7 +34795,7 @@ export function LayerlingEditor({
               setDirectPreviewBusy(false);
               setDirectPreview(null);
               setDirectError(null);
-              setDirectDistance(0);
+              setDirectDistance(directOperation === directFeature ? directFeatureSize ?? 0 : 0);
               setDirectAngle(0);
             }}
             onChamfer={() => {
@@ -34644,6 +34806,7 @@ export function LayerlingEditor({
               pickDirectFace(null);
               startEdgeModifier("fillet");
             }}
+            onSketchFromFace={toggleDirectFaceSketchTool}
           />
         ) : null}
       </div>
@@ -34832,9 +34995,9 @@ export function LayerlingEditor({
           onThreadInsertDragPick={threadInsertFaceCurrent && threadInsertTool?.face ? moveThreadInsertFace : undefined}
           projectName={projectName}
           projectId={editorOpen ? projectId ?? null : null}
-          shapes={(historyView.shapes ?? (presentationOn ? shapes : viewportShapes)).map((shape) => (
-            directPreview && !historyViewState && !presentationOn && directPreview.id === shape.id ? directPreview : shape
-          ))}
+          shapes={directPreview && !historyViewState && !presentationOn
+            ? (historyView.shapes ?? viewportShapes).map((shape) => directPreview.id === shape.id ? directPreview : shape)
+            : historyView.shapes ?? (presentationOn ? shapes : viewportShapes)}
           shapeInDesign={vaseSteps.size && selectedIds.length === 1 && vaseSteps.has(selectedIds[0]) ? shapes.find((shape) => shape.id === selectedIds[0]) : undefined}
           selectedIds={historyViewState || presentationOn ? [] : selectedIds}
           pickOnly={viewPickOnly(viewMode.mode, historyView.pickOnly)}
@@ -34872,7 +35035,7 @@ export function LayerlingEditor({
           }}
           workplaneMode={workplaneMode}
           faceSketchPick={faceSketchPick}
-          onToggleFaceSketchTool={activateFaceSketchTool}
+          onToggleFaceSketchTool={toggleDirectFaceSketchTool}
           viewEscapeRef={viewEscapeRef}
           onSketchFromOutline={() => void sketchFromOutline()}
           onSketchFromFace={(workplane, shapeId, point) => void sketchFromFace(workplane, shapeId, point)}
@@ -35063,11 +35226,13 @@ export function LayerlingEditor({
           onPaintLasso={paintLasso}
           cadFacePick={historyViewState ? null : cadFacePick}
           onCadFacePick={deleteFaceTool ? toggleDeleteFace : edgeModifier?.facePickMode ? pickModifierFaceEdges : toggleSurfaceFace}
-          directModeling={modelingMode.isDirect && !historyViewState && !presentationOn}
-          directFace={modelingMode.isDirect && !historyViewState && !presentationOn ? directFace : null}
+          directModeling={modelingMode.isDirect && !historyViewState && !presentationOn && !sketchActive && !faceSketchPick}
+          directFace={modelingMode.isDirect && !historyViewState && !presentationOn && !sketchActive && !faceSketchPick ? directFace : null}
           directDragCancelVersion={directDragCancelVersion}
           onDirectFaceSelect={pickDirectFace}
-          onDirectFacePreview={previewDirectFaceMove}
+          onDirectFacePreview={directFeature === "none" ? previewDirectFaceMove : undefined}
+          directFeatureCylinder={directFeatureCylinder}
+          onDirectFeaturePreview={directFeature === "fillet" || directFeature === "hole" ? previewDirectFeatureDrag : undefined}
           onNoteAdd={addNote}
           onAddReferencePoints={addReferencePoints}
           onRemoveAllReferencePoints={removeAllReferencePoints}

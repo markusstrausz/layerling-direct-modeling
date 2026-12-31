@@ -28,6 +28,7 @@
     "test": "vitest run --config tests/vitest.config.ts",
     "test:watch": "vitest --config tests/vitest.config.ts",
     "test:e2e": "vitest run --config tests/vitest.e2e.config.ts",
+    "test:browser": "playwright test --config tests/browser/playwright.config.ts",
     "perf": "vitest run --config tests/vitest.perf.config.ts --reporter verbose",
     "icons:shapes": "vitest run --config tests/vitest.tools.config.ts tests/tools/renderShapeIcons.tool.ts",
     "icons:brand": "vitest run --config tests/vitest.tools.config.ts tests/tools/renderBrandIcons.tool.ts",
@@ -63,6 +64,7 @@
     "three-mesh-bvh": "^0.10.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.15.18",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

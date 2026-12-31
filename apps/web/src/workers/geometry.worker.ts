@@ -33,7 +33,7 @@ import { importedShapesFromObj } from "@/lib/objImport";
 import { importedShapeFromStl, type MeshPlacement, type StlReadOptions } from "@/lib/stlImport";
 import { importedShapesFromStepFile } from "@/lib/stepFileImport";
 import { setLanguage } from "@/lib/i18n";
-import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace } from "@/lib/geometryOperationService";
+import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace, resizeImportedBoxChamfer, resizeImportedBoxFillet, resizeImportedBoxHole, resizeImportedBoxPocket, inspectImportedBoxFeatures } from "@/lib/geometryOperationService";
 import type { ModelSplitPlane } from "@/lib/modelSplit";
 import type { SplitConnectorOptions } from "@/lib/splitConnectors";
 import type { SurfaceTextureSettings } from "@/lib/surfaceTexture";
@@ -61,7 +61,7 @@ self.postMessage(buildMessage());
 let queue: Promise<void> = Promise.resolve();
 
 /** Tasks that read files or forget kept work: they build no body's display mesh, so they need not wait for Manifold. */
-const MANIFOLD_FREE_TASKS = new Set<GeometryWorkerRequest["task"]>(["stl", "obj", "step", "directFaceMove", "directFaceRotate", "directFaceExtend", "simplifyForget", "moldCheckForget", "partColors"]);
+const MANIFOLD_FREE_TASKS = new Set<GeometryWorkerRequest["task"]>(["stl", "obj", "step", "simplifyForget", "moldCheckForget", "partColors"]);
 makeOnlyToKeep();
 self.onmessage = (event: MessageEvent<GeometryWorkerRequest>) => {
   // A request that fails past its own catch (an answer that cannot be sent) must not stop the ones after it.
@@ -217,6 +217,10 @@ async function handleRequest(event: MessageEvent<GeometryWorkerRequest>) {
     } else if (request.task === "face") {
       const { shape } = args as { shape: WorkplaneShape };
       result = await faceReadPositions(shape);
+    } else if (request.task === "faceSketchThroughCut") {
+      const { target, cutter } = args as { target: WorkplaneShape; cutter: WorkplaneShape };
+      const { faceSketchThroughCut } = await import("@/lib/faceSketchThroughCut");
+      result = await faceSketchThroughCut(target, cutter);
     } else if (request.task === "directFaceMove") {
       const { shape, face, distance } = args as { shape: WorkplaneShape; face: DirectFaceSelection; distance: number };
       result = await moveImportedPlanarFace(shape, face, distance);
@@ -226,6 +230,21 @@ async function handleRequest(event: MessageEvent<GeometryWorkerRequest>) {
     } else if (request.task === "directFaceExtend") {
       const { shape, face, distance } = args as { shape: WorkplaneShape; face: DirectFaceSelection; distance: number };
       result = await extendImportedPlanarFace(shape, face, distance);
+    } else if (request.task === "directChamferResize") {
+      const { shape, face, distance } = args as { shape: WorkplaneShape; face: DirectFaceSelection; distance: number };
+      result = await resizeImportedBoxChamfer(shape, face, distance);
+    } else if (request.task === "directFilletResize") {
+      const { shape, face, radius } = args as { shape: WorkplaneShape; face: DirectFaceSelection; radius: number };
+      result = await resizeImportedBoxFillet(shape, face, radius);
+    } else if (request.task === "directHoleResize") {
+      const { shape, face, radius } = args as { shape: WorkplaneShape; face: DirectFaceSelection; radius: number };
+      result = await resizeImportedBoxHole(shape, face, radius);
+    } else if (request.task === "directPocketResize") {
+      const { shape, face, depth } = args as { shape: WorkplaneShape; face: DirectFaceSelection; depth: number };
+      result = await resizeImportedBoxPocket(shape, face, depth);
+    } else if (request.task === "directFeatureInspect") {
+      const { shape } = args as { shape: WorkplaneShape };
+      result = await inspectImportedBoxFeatures(shape);
     } else if (request.task === "warm") {
       await getManifoldRuntime();
       result = null;

@@ -100,6 +100,36 @@ afterEach(() => {
 });
 
 describe("geometry worker on the page's side", () => {
+  it("preserves source feature sizes in chamfer and pocket worker results", async () => {
+    const workerApi = await load();
+    const face = { shapeId: pair.id, axis: "x" as const, side: 1 as const };
+    for (const [run, task, size] of [
+      [workerApi.resizeImportedBoxChamferOffThread, "directChamferResize", 2],
+      [workerApi.resizeImportedBoxPocketOffThread, "directPocketResize", 5],
+    ] as const) {
+      const result = run(pair, face, 1);
+      const worker = FakeWorker.instances[0];
+      worker.hello();
+      await flush();
+      const posted = worker.posted[worker.posted.length - 1];
+      expect(posted.task).toBe(task);
+      worker.answer(posted.requestId, structuredClone({ ok: true, shape: pair, sourceFeatureSize: size }));
+      expect(await result).toMatchObject({ ok: true, sourceFeatureSize: size });
+    }
+  });
+
+  it("dispatches a read-only feature inspection and returns its serializable result", async () => {
+    const { inspectImportedBoxFeaturesOffThread } = await load();
+    const result = inspectImportedBoxFeaturesOffThread(pair);
+    const worker = FakeWorker.instances[0];
+    worker.hello();
+    await flush();
+    expect(worker.posted[0].task).toBe("directFeatureInspect");
+    const feature = { kind: "fillet", size: 2, faces: [], edges: [] };
+    worker.answer(worker.posted[0].requestId, { ok: true, features: [feature] });
+    expect(await result).toEqual({ ok: true, features: [feature] });
+  });
+
   it("hands the work to the worker and returns its answer", async () => {
     const { buildGroupedShapeOffThread } = await load();
     const result = buildGroupedShapeOffThread(solidAndHole, 1000);

@@ -54,7 +54,8 @@ describe("the presentation keeps the selection and holds the editing keys (audit
     expect(effect).not.toContain("setSelectedIds([])");
     expect(editor).toContain('const presentationOn = viewMode.mode === "presentation";');
     // The view gets the design as it is: no selection, no tool's preview, no picked edges.
-    expect(editor).toContain("shapes={historyView.shapes ?? (presentationOn ? shapes : viewportShapes)}");
+    expect(editor).toContain("shapes={directPreview && !historyViewState && !presentationOn");
+    expect(editor).toContain(": historyView.shapes ?? (presentationOn ? shapes : viewportShapes)}");
     expect(editor).toContain("selectedIds={historyViewState || presentationOn ? [] : selectedIds}");
     expect(editor).toContain("modifierEdges={presentationOn ? NO_MODIFIER_EDGES : modifierDisplayEdges}");
     expect(editor).toContain("selectedModifierEdgeIds={presentationOn ? NO_EDGE_IDS : edgeModifier?.selectedEdgeIds ?? NO_EDGE_IDS}");

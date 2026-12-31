@@ -21,6 +21,7 @@ export type SketchDraft = {
   workplane: PlacementWorkplane;
   /** The body whose sketch is edited, or null for a new sketch. */
   editingId: string | null;
+  faceSketchTarget?: { id: string; fingerprint: string; workplane: string } | null;
   revolve?: unknown;
   turn: SketchEditTurn | null;
   anchor: SketchAnchor | null;

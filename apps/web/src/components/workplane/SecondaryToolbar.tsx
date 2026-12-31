@@ -380,6 +380,7 @@ export function SecondaryToolbar({
   onSketchUndo,
   onSketchRedo,
   onSketchFinish,
+  onSketchThroughCut,
   onSketchCancel,
   onHome,
   focusMode = false,
@@ -610,6 +611,7 @@ export function SecondaryToolbar({
   onSketchUndo: () => void;
   onSketchRedo: () => void;
   onSketchFinish: () => void;
+  onSketchThroughCut?: () => void;
   onSketchCancel: () => void;
   onHome?: () => void;
   /** Focus mode (Discussion #1554): the title row gives way to a small bar over the view. */
@@ -1608,6 +1610,7 @@ export function SecondaryToolbar({
         plain("sketch-redo", t("editor.tool.redo"), t("editor.group.history"), sketchCanRedo, onSketchRedo, { icon: ToolbarRedoIcon }),
         plain("sketch-stroke", t("sketch.strokeHint"), finishGroup, true, () => onSketchStroke?.(), { icon: SKETCH_PALETTE_ICONS.line, active: Boolean(sketchStrokeActive) }),
         plain("sketch-finish", sketchOperation === "revolve" ? t("sketch.finishRevolve") : sketchOperation === "sweep" ? t("sketch.finishSweep") : t("sketch.finishSketch"), finishGroup, true, onSketchFinish),
+        ...(onSketchThroughCut && sketchOperation === "extrude" ? [plain("sketch-through-cut", t("sketch.throughCut"), finishGroup, true, onSketchThroughCut)] : []),
         plain("sketch-cancel", t("sketch.cancel"), finishGroup, true, onSketchCancel),
         ...viewModeCommands,
         modeCommand,
@@ -2614,6 +2617,11 @@ export function SecondaryToolbar({
                       <Check />
                       <span>{sketchOperation === "revolve" ? t("sketch.finishRevolve") : sketchOperation === "sweep" ? t("sketch.finishSweep") : t("sketch.finishSketch")}</span>
                     </button>
+                    {onSketchThroughCut && sketchOperation === "extrude" ? (
+                      <button className="sketch-command-button" type="button" title={t("sketch.throughCutHint")} onClick={onSketchThroughCut}>
+                        <span>{t("sketch.throughCut")}</span>
+                      </button>
+                    ) : null}
                     <button className="sketch-command-button cancel" type="button" onClick={onSketchCancel}>
                       <X />
                       <span>{t("sketch.cancel")}</span>

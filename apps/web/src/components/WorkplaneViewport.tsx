@@ -173,7 +173,7 @@ import { tapeAxisSpans, tapeDeltaAxes } from "@/lib/tapeLabels";
 import { TapeLengthField, type TapeLengthFieldValue } from "@/components/workplane/TapeLengthField";
 import { syncHistoryPickHighlight, syncPickHighlight } from "@/components/workplane/historyPickHighlight";
 import { createDirectModelingManipulator } from "@/components/workplane/directFaceManipulator";
-import { directFaceAxis, dominantFaceAxis, type DirectFaceSelection } from "@/lib/directModeling";
+import { directPickFaceAxis, isDirectFeatureCylinderHit, type DirectFaceSelection, type DirectFeatureCylinder } from "@/lib/directModeling";
 import { orbitViewBy, panViewBy } from "@/lib/viewArrowKeys";
 import { useViewportKeyboardHooks } from "@/components/workplane/viewportKeyboard";
 import { pasteWorkplaneAt, useViewportDoubleClick, viewCentreAt } from "@/components/workplane/useViewportDoubleClick";
@@ -555,9 +555,11 @@ type WorkplaneViewportProps = {
   onCadFacePick?: (faceId: number, wall: boolean, ctrl?: boolean) => void;
   directModeling?: boolean;
   directFace?: DirectFaceSelection | null;
+  directFeatureCylinder?: DirectFeatureCylinder | null;
   directDragCancelVersion?: number;
   onDirectFaceSelect?: (face: DirectFaceSelection | null) => void;
   onDirectFacePreview?: (distance: number) => void;
+  onDirectFeaturePreview?: (distance: number) => void;
   onNoteAdd?: (note: { x: number; y: number; z: number; anchor?: WorkplaneNoteAnchor }) => string | null;
   /** Puts reference points in the scene; answers with the ids it made (none if they are there already). */
   onAddReferencePoints?: (positions: ReferencePosition[]) => string[];
@@ -901,6 +903,7 @@ type DirectFaceDragState = {
   worldUnitsPerPixel: number;
   fallbackSign: number;
   lastDistance: number;
+  feature: boolean;
   cancelled?: boolean;
 };
 
@@ -2751,9 +2754,11 @@ export function WorkplaneViewport({
   onCadFacePick,
   directModeling = false,
   directFace = null,
+  directFeatureCylinder = null,
   directDragCancelVersion = 0,
   onDirectFaceSelect,
   onDirectFacePreview,
+  onDirectFeaturePreview,
   onNoteAdd,
   onAddReferencePoints,
   onRemoveAllReferencePoints,
@@ -3824,6 +3829,8 @@ export function WorkplaneViewport({
   onSplitPositionChangeRef.current = onSplitPositionChange;
   const onDirectFacePreviewRef = useRef(onDirectFacePreview);
   onDirectFacePreviewRef.current = onDirectFacePreview;
+  const onDirectFeaturePreviewRef = useRef(onDirectFeaturePreview);
+  onDirectFeaturePreviewRef.current = onDirectFeaturePreview;
   const splitSurfacePickRef = useRef(splitSurfacePick);
   splitSurfacePickRef.current = splitSurfacePick;
   const onSplitSurfacePickRef = useRef(onSplitSurfacePick);
@@ -3842,13 +3849,13 @@ export function WorkplaneViewport({
     const drag = directFaceDragRef.current;
     if (!drag) return;
     drag.cancelled = true;
-    onDirectFacePreviewRef.current?.(0);
+    (drag.feature ? onDirectFeaturePreviewRef : onDirectFacePreviewRef).current?.(0);
   }, [directDragCancelVersion]);
   useEffect(() => {
     const drag = directFaceDragRef.current;
     if (!drag || (directFace?.shapeId === drag.face.shapeId && directFace.axis === drag.face.axis && directFace.side === drag.face.side)) return;
     drag.cancelled = true;
-    onDirectFacePreviewRef.current?.(0);
+    (drag.feature ? onDirectFeaturePreviewRef : onDirectFacePreviewRef).current?.(0);
   }, [directFace]);
   // The knob of the free mold direction while it is dragged, and the newest preview and callback for the pointer handlers.
   const moldDragRef = useRef<{ pointerId: number; startDirection: [number, number, number]; moved?: boolean } | null>(null);
@@ -4934,7 +4941,7 @@ export function WorkplaneViewport({
     const state = threeRef.current;
     const shape = directFace ? shapes.find((entry) => entry.id === directFace.shapeId) : null;
     if (!state || !shape || !directFace) return;
-    const manipulator = createDirectModelingManipulator(shape, directFace);
+    const manipulator = createDirectModelingManipulator(shape, directFace, directFeatureCylinder);
     if (!manipulator) return;
     state.helperLayer.add(manipulator);
     state.needsRender = true;
@@ -4949,7 +4956,7 @@ export function WorkplaneViewport({
       });
       state.needsRender = true;
     };
-  }, [directFace, shapes]);
+  }, [directFace, directFeatureCylinder, shapes]);
 
   useLayoutEffect(() => {
     rotationPivotRef.current = rotationPivot;
@@ -10642,8 +10649,9 @@ export function WorkplaneViewport({
       if (directModeling) {
         const hit = pickDirectFaceAt(state, shapesRef.current, event.clientX, event.clientY, selectedIdsRef.current);
         const hitShape = hit ? shapesRef.current.find((shape) => shape.id === hit.shapeId) : null;
-        const faceAxis = hit
-          ? directFaceAxis(hit.normal) ?? (hitShape?.importedMesh?.brepStep ? dominantFaceAxis(hit.normal) : null)
+        const localNormal = hit ? { x: hit.normalLocal[0], y: hit.normalLocal[1], z: hit.normalLocal[2] } : null;
+        const faceAxis = localNormal
+          ? directPickFaceAxis(localNormal, Boolean(hitShape?.importedMesh?.brepStep || hitShape?.cadBrep))
           : null;
         const normalWorld: [number, number, number] | null = hit ? [hit.normal.x, hit.normal.y, hit.normal.z] : null;
         const face = hit && hitShape && faceAxis ? {
@@ -10653,8 +10661,13 @@ export function WorkplaneViewport({
           normalLocal: hit.normalLocal,
           ...(normalWorld ? { normalWorld } : {}),
         } : null;
-        onDirectFaceSelect?.(face);
-        if (hitShape) onSelectShape(hitShape.id);
+        const featureDrag = Boolean(hit && directFace && directFeatureCylinder && onDirectFeaturePreview
+          && hit.shapeId === directFace.shapeId && directFace.pointLocal && directFace.normalLocal
+          && isDirectFeatureCylinderHit(directFeatureCylinder, hit.pointLocal, hit.normalLocal, directFace.pointLocal, directFace.normalLocal));
+        if (!featureDrag) {
+          onDirectFaceSelect?.(face);
+          if (hitShape) onSelectShape(hitShape.id);
+        }
         if (hit && face && event.pointerType !== "touch") {
           const axisNormal = face.normalWorld
             ? new THREE.Vector3(...face.normalWorld).normalize()
@@ -10680,7 +10693,7 @@ export function WorkplaneViewport({
               : 0;
           directFaceDragRef.current = {
             pointerId: event.pointerId,
-            face,
+            face: featureDrag && directFace ? directFace : face,
             startX: event.clientX,
             startY: event.clientY,
             axisScreen,
@@ -10688,6 +10701,7 @@ export function WorkplaneViewport({
             worldUnitsPerPixel,
             fallbackSign: axisNormal.dot(cameraDirection) <= 0 ? 1 : -1,
             lastDistance: 0,
+            feature: featureDrag,
           };
           event.preventDefault();
           capturePointer(event.currentTarget, event.pointerId);
@@ -10962,7 +10976,10 @@ export function WorkplaneViewport({
       updateTouchMultiSelectVisible,
       dropPaintStroke,
       directModeling,
+      directFace,
+      directFeatureCylinder,
       onDirectFaceSelect,
+      onDirectFeaturePreview,
     ],
   );
 
@@ -11048,7 +11065,7 @@ export function WorkplaneViewport({
         const roundedDistance = Math.round(distance * 10) / 10;
         if (Number.isFinite(roundedDistance) && roundedDistance !== directFaceDrag.lastDistance) {
           directFaceDrag.lastDistance = roundedDistance;
-          onDirectFacePreviewRef.current?.(roundedDistance);
+          (directFaceDrag.feature ? onDirectFeaturePreviewRef : onDirectFacePreviewRef).current?.(roundedDistance);
         }
         return;
       }
@@ -11534,7 +11551,7 @@ export function WorkplaneViewport({
     const directFaceDrag = directFaceDragRef.current;
     if (directFaceDrag) {
       directFaceDrag.cancelled = true;
-      onDirectFacePreviewRef.current?.(0);
+      (directFaceDrag.feature ? onDirectFeaturePreviewRef : onDirectFacePreviewRef).current?.(0);
       return true;
     }
     const transform = transformRef.current;
@@ -11645,7 +11662,7 @@ export function WorkplaneViewport({
       const directFaceDrag = directFaceDragRef.current;
       if (directFaceDrag && directFaceDrag.pointerId === event.pointerId) {
         directFaceDragRef.current = null;
-        if (cancelled) onDirectFacePreviewRef.current?.(0);
+        if (cancelled) (directFaceDrag.feature ? onDirectFeaturePreviewRef : onDirectFacePreviewRef).current?.(0);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
         const state = threeRef.current;
         if (state) state.controls.enabled = true;

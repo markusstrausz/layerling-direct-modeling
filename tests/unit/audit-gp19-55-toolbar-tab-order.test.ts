@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SecondaryToolbar } from "@/components/workplane/SecondaryToolbar";
+import { t } from "@/lib/i18n";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -11,7 +12,7 @@ afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
 });
 
-function buildMinimalToolbarProps(): Parameters<typeof SecondaryToolbar>[0] {
+function buildMinimalToolbarProps(overrides: Record<string, unknown> = {}): Parameters<typeof SecondaryToolbar>[0] {
   const noop = () => {};
   const base: Record<string, unknown> = {
     toolbarMode: "geometry",
@@ -50,6 +51,7 @@ function buildMinimalToolbarProps(): Parameters<typeof SecondaryToolbar>[0] {
     onInteractiveHelp: noop,
     onWhatsNew: noop,
   };
+  Object.assign(base, overrides);
   return new Proxy(base, {
     get(target, prop) {
       if (prop in target) return target[prop as string];
@@ -81,5 +83,23 @@ describe("Audit gp19-55: SecondaryToolbar DOM order matches visual top-to-bottom
     // DOCUMENT_POSITION_FOLLOWING means `ribbon` comes AFTER `titleRow` in DOM & Tab order.
     const relation = titleRow!.compareDocumentPosition(ribbon!);
     expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("offers the through cut only for a face sketch in extrusion mode", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    cleanups.push(() => { act(() => root.unmount()); host.remove(); });
+    const cut = vi.fn();
+    const props = { toolbarMode: "sketch", sketchActive: true, sketchOperation: "extrude", onSketchThroughCut: cut };
+    act(() => root.render(createElement(SecondaryToolbar, buildMinimalToolbarProps(props))));
+    const button = Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.includes(t("sketch.throughCut")));
+    expect(button).toBeDefined();
+    act(() => button!.click());
+    expect(cut).toHaveBeenCalledOnce();
+    act(() => root.render(createElement(SecondaryToolbar, buildMinimalToolbarProps({ ...props, sketchOperation: "revolve" }))));
+    expect(host.textContent).not.toContain(t("sketch.throughCut"));
+    act(() => root.render(createElement(SecondaryToolbar, buildMinimalToolbarProps({ ...props, onSketchThroughCut: undefined }))));
+    expect(host.textContent).not.toContain(t("sketch.throughCut"));
   });
 });

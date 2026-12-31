@@ -3,7 +3,7 @@ import { importedShapeFromTriangleSoup } from "@/lib/stlImport";
 import { dropOcctKernel, loadBrepWithOcct, occtKernel } from "@/lib/brepKernel";
 import { isKernelMemoryFault, kernelFaultError } from "@/lib/kernelFault";
 
-export async function importedShapeFromStep(fileName: string, buffer: ArrayBuffer): Promise<WorkplaneShape> {
+export async function importedShapeFromStep(fileName: string, buffer: ArrayBuffer, options: { keepPosition?: boolean } = {}): Promise<WorkplaneShape> {
   const brep = await loadBrepWithOcct();
   // The read model, its turned and its moved copy - three whole B-reps of the file - go once the file is read: brepjs
   // lets its shapes go only when the garbage collector finds them, which the kernel's own memory does not prompt
@@ -12,7 +12,7 @@ export async function importedShapeFromStep(fileName: string, buffer: ArrayBuffe
   const occt = typeof window === "undefined" ? occtKernel() : null;
   const mark = occt?.checkpoint();
   try {
-    return await readStep(brep, fileName, buffer);
+    return await readStep(brep, fileName, buffer, options);
   } catch (error) {
     // Here, for every caller: a saved design with a STEP file in it reads it on the page, where the next export or import
     // ran on the kernel this one broke.
@@ -30,7 +30,7 @@ export async function importedShapeFromStep(fileName: string, buffer: ArrayBuffe
   }
 }
 
-async function readStep(brep: Awaited<ReturnType<typeof loadBrepWithOcct>>, fileName: string, buffer: ArrayBuffer): Promise<WorkplaneShape> {
+async function readStep(brep: Awaited<ReturnType<typeof loadBrepWithOcct>>, fileName: string, buffer: ArrayBuffer, options: { keepPosition?: boolean }): Promise<WorkplaneShape> {
   const imported = await brep.importSTEP(new Blob([buffer]));
   if (!imported.ok) {
     // Under the fault's own name: by it the page replaces the worker (geometryWorker.ts).
@@ -87,7 +87,7 @@ async function readStep(brep: Awaited<ReturnType<typeof loadBrepWithOcct>>, file
   // The triangles are read, so the body comes in without its exact shape; nothing more is asked of a kernel that broke.
   if (!exported.ok && isKernelMemoryFault(exported.error)) dropOcctKernel();
 
-  const shape = importedShapeFromTriangleSoup(fileName, positions, hasNormals ? normals : undefined, "step");
+  const shape = importedShapeFromTriangleSoup(fileName, positions, hasNormals ? normals : undefined, "step", options);
   if (shape.importedMesh && stepText) {
     shape.importedMesh.brepStep = stepText;
   }

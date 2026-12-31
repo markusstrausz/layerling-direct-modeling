@@ -32,6 +32,8 @@
 
 <p align="center"><a href="https://layerling.com/anleitung/index.html"><strong>Anleitung</strong></a>, Schritt für Schritt und mit Bildern</p>
 
+**Diese Projektversion:** [Bebilderte Anleitung zur Direktmodellierung](docs/DIREKTMODELLIERUNG_ANLEITUNG.md).
+
 ## Für wen das gedacht ist
 
 Du hast einen 3D-Drucker und willst ein Teil, das passt, keine CAD-Ausbildung. layerling funktioniert wie Tinkercad – Formen auf die Platte, Löcher, gruppieren, exportieren – und geht weiter, wo Tinkercad aufhört: Verrundungen, Gewinde, Skizzen, Aushöhlen, Teilen, und exakte CAD-Geometrie bis in die STEP-Datei.

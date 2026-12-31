@@ -1,7 +1,7 @@
 import { asPageTask, kernelBroke, manifoldFaults, measuredForView, standInsMade } from "@/lib/manifoldHandle";
 import { isKernelMemoryFault } from "@/lib/kernelFault";
 import type { DirectFaceSelection, DirectModelingResult } from "@/lib/directModeling";
-import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace } from "@/lib/geometryOperationService";
+import { moveImportedPlanarFace, rotateImportedPlanarFace, extendImportedPlanarFace, resizeImportedBoxChamfer, resizeImportedBoxFillet, resizeImportedBoxHole, resizeImportedBoxPocket, inspectImportedBoxFeatures, type ImportedBoxFeatureInspection } from "@/lib/geometryOperationService";
 import type { StretchOptions } from "@/lib/stretchPattern";
 import type { WorkplaneWorkspaceSettings } from "@/types/layerling";
 import { splitBoltForShape, type BoltSplitOptions, type BoltSplitShapeResult } from "@/lib/boltSplit";
@@ -753,6 +753,17 @@ export function moveImportedPlanarFaceOffThread(
   );
 }
 
+export function faceSketchThroughCutOffThread(target: WorkplaneShape, cutter: WorkplaneShape, signal?: AbortSignal): Promise<WorkplaneShape> {
+  return runGeometryTask(
+    "faceSketchThroughCut",
+    { target, cutter },
+    async () => (await loadRepairing(() => import("@/lib/faceSketchThroughCut"))).faceSketchThroughCut(target, cutter),
+    () => { throw new Error(t("status.computeTimedOut")); },
+    signal,
+    true,
+  );
+}
+
 export function rotateImportedPlanarFaceOffThread(
   shape: WorkplaneShape,
   face: DirectFaceSelection,
@@ -780,6 +791,81 @@ export function extendImportedPlanarFaceOffThread(
     { shape, face, distance },
     () => extendImportedPlanarFace(shape, face, distance),
     () => ({ ok: false, reason: t("directModeling.operationRefused") }),
+    signal,
+    true,
+  );
+}
+
+export function resizeImportedBoxChamferOffThread(
+  shape: WorkplaneShape,
+  face: DirectFaceSelection,
+  distance: number,
+  signal?: AbortSignal,
+): Promise<DirectModelingResult> {
+  return runGeometryTask(
+    "directChamferResize",
+    { shape, face, distance },
+    () => resizeImportedBoxChamfer(shape, face, distance),
+    () => ({ ok: false, reason: t("directModeling.operationRefused") }),
+    signal,
+    true,
+  );
+}
+
+export function resizeImportedBoxFilletOffThread(
+  shape: WorkplaneShape,
+  face: DirectFaceSelection,
+  radius: number,
+  signal?: AbortSignal,
+): Promise<DirectModelingResult> {
+  return runGeometryTask(
+    "directFilletResize",
+    { shape, face, radius },
+    () => resizeImportedBoxFillet(shape, face, radius),
+    () => ({ ok: false, reason: t("directModeling.operationRefused") }),
+    signal,
+    true,
+  );
+}
+
+export function resizeImportedBoxHoleOffThread(
+  shape: WorkplaneShape,
+  face: DirectFaceSelection,
+  radius: number,
+  signal?: AbortSignal,
+): Promise<DirectModelingResult> {
+  return runGeometryTask(
+    "directHoleResize",
+    { shape, face, radius },
+    () => resizeImportedBoxHole(shape, face, radius),
+    () => ({ ok: false, reason: t("directModeling.operationRefused") }),
+    signal,
+    true,
+  );
+}
+
+export function resizeImportedBoxPocketOffThread(
+  shape: WorkplaneShape,
+  face: DirectFaceSelection,
+  depth: number,
+  signal?: AbortSignal,
+): Promise<DirectModelingResult> {
+  return runGeometryTask(
+    "directPocketResize",
+    { shape, face, depth },
+    () => resizeImportedBoxPocket(shape, face, depth),
+    () => ({ ok: false, reason: t("directModeling.operationRefused") }),
+    signal,
+    true,
+  );
+}
+
+export function inspectImportedBoxFeaturesOffThread(shape: WorkplaneShape, signal?: AbortSignal): Promise<ImportedBoxFeatureInspection> {
+  return runGeometryTask(
+    "directFeatureInspect",
+    { shape },
+    () => inspectImportedBoxFeatures(shape),
+    () => { throw new Error(t("status.computeTimedOut")); },
     signal,
     true,
   );

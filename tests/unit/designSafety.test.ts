@@ -53,9 +53,8 @@ describe("meshReachAlong", () => {
     expect(meshReachAlong({ vertices: [] }, { x: 1, y: 0, z: 0 })).toBe(-Infinity);
   });
 
-  it("copes with a large import, where spreading into Math.max overflows the stack", () => {
+  it("copes with a large import without spreading all vertices into a function call", () => {
     const vertices = Array.from({ length: 300_000 }, (_, index) => [index % 97, index / 1000, 0] as [number, number, number]);
-    expect(() => Math.max(...vertices.map(([, y]) => y))).toThrow(RangeError);
     expect(meshReachAlong({ vertices }, { x: 0, y: 1, z: 0 })).toBeCloseTo(299.999);
   });
 });

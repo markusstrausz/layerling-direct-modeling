@@ -40,7 +40,8 @@ describe("gp37 D6.3: parts of the program loaded when they are used", () => {
 
 describe("gp37 D6.3: a part that does not come at the first request", () => {
   afterEach(() => {
-    for (const part of ["opentype.js", "@/lib/stepAssemblyImport", "@/lib/stepImport", "@/lib/boundedUnzip", "@/lib/announcements.json", "@/lib/stepExport"]) vi.doUnmock(part);
+    for (const part of ["opentype.js", "@/lib/stepAssemblyImport", "@/lib/stepImport", "@/lib/boundedUnzip", "@/lib/announcements.json", "@/lib/stepExport", "@/lib/faceSketchThroughCut"]) vi.doUnmock(part);
+    vi.unstubAllGlobals();
     vi.resetModules();
   });
 
@@ -72,6 +73,20 @@ describe("gp37 D6.3: a part that does not come at the first request", () => {
     });
     return count;
   }
+
+  it("retries loading a face-sketch cut before running the page fallback", async () => {
+    const target = { id: "target" };
+    const cutter = { id: "cutter" };
+    const result = { id: "cut" };
+    const cut = vi.fn(async () => result);
+    const count = comesLate("@/lib/faceSketchThroughCut", 1, () => ({ faceSketchThroughCut: cut }));
+    vi.stubGlobal("Worker", undefined);
+    const { faceSketchThroughCutOffThread } = await import("@/lib/geometryWorker");
+    expect(await faceSketchThroughCutOffThread(target as never, cutter as never)).toBe(result);
+    expect(count.asked).toBe(2);
+    expect(cut).toHaveBeenCalledOnce();
+    expect(cut).toHaveBeenCalledWith(target, cutter);
+  });
 
   it("is asked for again, and a STEP file is read after all", async () => {
     const parts = { shapes: [{ id: "a" }, { id: "b" }], assembly: true };

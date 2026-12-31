@@ -24142,6 +24142,10 @@ html[lang="he"] {
   max-width: min(360px, calc(100vw - 28px));
 }
 
+.editor-modeling-mode-behind-export {
+  z-index: 43;
+}
+
 .editor-modeling-mode-switch {
   display: flex;
   justify-content: center;
@@ -24208,6 +24212,16 @@ html[lang="he"] {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
+}
+
+.direct-modeling-manipulator > .direct-modeling-inspection {
+  display: grid;
+  justify-content: stretch;
+}
+
+.direct-modeling-inspection p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .direct-modeling-operation-switch {

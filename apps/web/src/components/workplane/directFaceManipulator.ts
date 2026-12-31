@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import type { DirectFaceSelection } from "@/lib/directModeling";
+import { isDirectFeatureCylinderHit, type DirectFaceSelection, type DirectFeatureCylinder } from "@/lib/directModeling";
 import type { WorkplaneShape } from "@/types/layerling";
 import { RENDER_LAYER_HELPERS } from "@/components/workplane/ViewportOverlays";
 
-function selectedImportedFaceGeometry(shape: WorkplaneShape, face: DirectFaceSelection) {
+function selectedImportedFaceGeometry(shape: WorkplaneShape, face: DirectFaceSelection, cylinder?: DirectFeatureCylinder | null) {
   const mesh = shape.importedMesh;
   if (!mesh?.brepStep || !face.pointLocal || !face.normalLocal) return null;
   const [px, py, pz] = face.pointLocal;
@@ -24,8 +24,14 @@ function selectedImportedFaceGeometry(shape: WorkplaneShape, face: DirectFaceSel
     const ty = abz * acx - abx * acz;
     const tz = abx * acy - aby * acx;
     const length = Math.hypot(tx, ty, tz);
-    if (length < 1e-8 || (tx * nx + ty * ny + tz * nz) / length < 0.999) continue;
-    if (Math.abs((ax - px) * nx + (ay - py) * ny + (az - pz) * nz) > 0.02) continue;
+    if (length < 1e-8) continue;
+    if (cylinder) {
+      const center = [ax + (abx + acx) / 3, ay + (aby + acy) / 3, az + (abz + acz) / 3];
+      if (!isDirectFeatureCylinderHit(cylinder, center, [tx, ty, tz], face.pointLocal, face.normalLocal)) continue;
+    } else {
+      if ((tx * nx + ty * ny + tz * nz) / length < 0.999) continue;
+      if (Math.abs((ax - px) * nx + (ay - py) * ny + (az - pz) * nz) > 0.02) continue;
+    }
     selected.push(
       ax, ay, az,
       positions[offset + 3], positions[offset + 4], positions[offset + 5],
@@ -39,7 +45,7 @@ function selectedImportedFaceGeometry(shape: WorkplaneShape, face: DirectFaceSel
   return geometry;
 }
 
-export function createDirectModelingManipulator(shape: WorkplaneShape, face: DirectFaceSelection) {
+export function createDirectModelingManipulator(shape: WorkplaneShape, face: DirectFaceSelection, cylinder?: DirectFeatureCylinder | null) {
   if (
     shape.importedMesh?.brepStep
     && face.pointLocal
@@ -54,7 +60,7 @@ export function createDirectModelingManipulator(shape: WorkplaneShape, face: Dir
     && Math.abs(shape.depth - shape.importedMesh.baseDepth) < 1e-6
     && Math.abs(shape.height - shape.importedMesh.baseHeight) < 1e-6
   ) {
-    const geometry = selectedImportedFaceGeometry(shape, face);
+    const geometry = selectedImportedFaceGeometry(shape, face, cylinder);
     if (!geometry) return null;
     const group = new THREE.Group();
     group.position.set(shape.x, shape.elevation ?? 0, shape.z);
@@ -69,7 +75,7 @@ export function createDirectModelingManipulator(shape: WorkplaneShape, face: Dir
     group.add(highlight);
 
     const point = new THREE.Vector3(...face.pointLocal);
-    const normal = new THREE.Vector3(...face.normalLocal).normalize();
+    const normal = new THREE.Vector3(...face.normalLocal).normalize().multiplyScalar(cylinder ? -1 : 1);
     const arrow = new THREE.ArrowHelper(normal, point.clone().addScaledVector(normal, 0.15), 12, 0x16b9ef, 3, 1.5);
     arrow.traverse((object) => object.layers.set(RENDER_LAYER_HELPERS));
     group.add(arrow);
